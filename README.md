@@ -3,6 +3,8 @@
 A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app. It is two files: `manifest.json` (what it
 is and what it asks for) and `bundle.js` (one script of at most 1 MB) that runs in a sandboxed frame.
 
+**Plugins arrive in the next Vellwyn release. Until then you can make and preview one here, but not load it.**
+
 **A plugin you make runs only on your own device. It can't be published in the store yet.**
 
 These plugins and the files in this repository are MIT licensed. That license covers this repository only, not Vellwyn
