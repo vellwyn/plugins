@@ -1,0 +1,19 @@
+{
+  "id": "vellwyn.chart",
+  "name": "Chart",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "A bar, line or donut chart, or one number, from a database.",
+  "author": "Vellwyn",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8b8b8b\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M3 3v18h18M8 17v-5M13 17V7M18 17v-8\"/></svg>",
+  "permissions": ["database:pick"],
+  "network": [],
+  "blocks": [
+    {
+      "type": "chart",
+      "name": "Chart",
+      "keywords": ["graph", "bar", "donut", "line", "database"],
+      "defaultHeight": 320
+    }
+  ]
+}

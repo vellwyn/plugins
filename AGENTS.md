@@ -1,0 +1,102 @@
+# Writing a Vellwyn plugin
+
+Instructions for AI agents. A person asked you for a plugin; this repository is all you need.
+
+## What a plugin is
+
+A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app. It is two files, `manifest.json` and
+`bundle.js` (at most 1 MB). The app runs the script in a sandboxed frame, one per block, and the script reaches the
+app only through the global `vellwyn` object.
+
+A plugin you make here runs only on the person's own device, loaded in Vellwyn's developer mode. It can't be
+published in the store yet. Developer mode exists in a workspace that isn't synced to a server (desktop app or
+self-hosted server) and on self-hosted servers started with `PLUGIN_DEV_MODE=on`. It is not in the web app at
+app.vellwyn.com or in a synced Vellwyn Cloud workspace. A local-only workspace in the desktop app has it also while
+you are connected to Vellwyn Cloud; that needs the newest desktop app.
+
+Read [docs/reference.md](docs/reference.md) for the manifest, permissions, limits and the `vellwyn` object.
+
+## Steps
+
+1. **Install** (needs [Bun](https://bun.sh) 1.4.4): `bun install`
+2. **New:** `bun run new <folder> --name "My plugin"`. It writes a working counter with a test. Replace it.
+3. **Write.** Keep logic that needs no page in its own file (`src/logic.ts`) and test it. `src/index.ts` draws the
+   block with the helpers in `sdk/ui.ts` (`el`, `mount`). Look at `countdown/`, `github/` and `chart/` for examples.
+
+4. **Look at it:** `bun run preview <folder> --shot` runs the block in the app's sandbox, with the app's limits, in an
+   installed Chrome, Chromium or Edge (no window). It saves `light.png`, `dark.png`, `narrow.png` and `read-only.png`
+   in `dist/<folder>/preview/`. **Open the pictures and look at them**: it exiting well doesn't mean the block looks
+   right. Fix what you see and take them again.
+   - A new block is empty. Take a filled state too, and look at it:
+     `--data '{"count": 3}'` (or `--data @file.json`) starts with saved data; `--click "Save"` and
+     `--type "Title=Launch"` act first, by the name a screen reader would say, in the order given.
+   - `--database sample` (12 rows, varied property types) or `--database empty` says what the database picker returns. Its due dates
+     are around today: some overdue, some this week, some later.
+     `--block <type>` picks a block type, `--json` gives the result as data.
+   - Errors thrown by the plugin make it exit with 1. A refused request is printed as a warning: check it is meant.
+   - No browser found: set `CHROME_PATH`, or run `bun run preview <folder>` and ask the person to open the address.
+     That page has the same controls by hand, plus undo, reset and a button that changes a database row, and reloads
+     when you save a file.
+   - It can't show other members, how the app looks around the block, or what people without the plugin really get.
+5. **Check:** `bun run check <folder>` (`--json` for data). Fix every error, then read every warning.
+6. **Build and hand over:** `bun run build <folder>` writes `dist/<folder>/manifest.json` and `bundle.js`.
+
+## Rules of the sandbox that surprise people
+
+- No `fetch`, WebSockets or other network access. Only `vellwyn.net.fetch`: `GET` over `https` to hosts listed in
+  the manifest, without redirects or cookies. The host must allow cross-origin requests.
+- Nothing loads from a URL: no remote scripts, styles, fonts or images. Images and fonts must be `data:` or `blob:`.
+- No `localStorage`, `sessionStorage`, `indexedDB` or cookies. Use `vellwyn.storage` (this device only) or
+  `vellwyn.block.setData` (saved in the page).
+- No `<form>` submit, `alert`, `confirm`, `prompt`, `window.open` or workers.
+- `vellwyn.ui.openUrl` and `vellwyn.ui.pickDatabase` work only after a click in the block.
+- `vellwyn.data` doesn't change after your own `setData`. Keep your state, and listen to `onData` for other changes.
+- Every request returns a promise that can reject. Handle it.
+- The block is as tall as the last `vellwyn.ui.resize` said. `mount` sends it on each redraw, so redraw when the width
+  changes too (`bun run new` shows how), or a narrow block cuts off its last lines.
+
+## Design
+
+- Use the theme's colors through the CSS variables `mount` sets (`var(--foreground)`, `var(--card)`,
+  `var(--border)`, `var(--primary)`, `var(--muted-foreground)`). No fixed colors: the app has light and dark.
+- Blocks sit in a page column and can be narrow. Let content wrap; never require a wide screen.
+- Show clear states: empty (what to do first), loading, error (with a way to try again) and read-only (no editing
+  controls).
+- Ask for the fewest permissions and hosts. People see them before loading the plugin.
+- Every control works with the keyboard and has a label (`<label>` or `aria-label`). Enter submits a text field;
+  ignore Enter while `event.isComposing`.
+- No passwords, tokens or keys in the code: everyone who installs the plugin can read it.
+- Set a fallback (`text`, optionally an SVG) whenever you save data. People without the plugin see it.
+  `vellwyn.palette` has colors that read on light and dark.
+
+## Common mistakes
+
+| Mistake                                        | Fix                                                                          |
+| ---------------------------------------------- | ---------------------------------------------------------------------------- |
+| `fetch(url)`                                   | `vellwyn.net.fetch(url)`, the `network` permission and the host in `network` |
+| `"network": ["*.example.com"]` or a full URL   | Exact host names only, one per entry                                         |
+| An id starting with `vellwyn.`                 | Those are reserved. Use `example.<name>` or your own                         |
+| An extra field in the manifest                 | Unknown fields are refused                                                   |
+| `<form>` with a submit button                  | A `type="button"` button and an Enter key handler                            |
+| Editing controls while `vellwyn.readOnly`      | Hide them                                                                    |
+| Reading `vellwyn.data` as if it had your shape | It can be `null` or anything. Check every field                              |
+
+## Done when
+
+- `bun run check <folder>` has no errors, and every warning left is one you can explain.
+- The empty, filled, error and read-only states make sense.
+- You took the pictures and looked at them: light, dark, narrow, read-only and a filled block.
+- `bun run build <folder>` succeeds.
+
+## Tell the person
+
+- The two files: `dist/<folder>/manifest.json` and `dist/<folder>/bundle.js`.
+- How to load them: Vellwyn > Settings > Plugins > Developer mode, choose both. After a change, build and choose
+  again. Members of a shared workspace see only the fallback.
+- What it accesses: each permission and host, in plain words.
+- That it runs only on their device and can't be published in the store yet.
+
+## Limits on what you change
+
+- Don't change `sdk/`, `sandbox/` or `tools/` to make a plugin pass. They mirror the app: the app would still refuse.
+- Don't push, publish or open an issue or pull request unless the person asks.

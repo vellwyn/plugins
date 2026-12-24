@@ -1,0 +1,75 @@
+# Vellwyn plugins
+
+A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app. It is two files: `manifest.json` (what it
+is and what it asks for) and `bundle.js` (one script of at most 1 MB) that runs in a sandboxed frame.
+
+**A plugin you make runs only on your own device. It can't be published in the store yet.**
+
+These plugins and the files in this repository are MIT licensed. That license covers this repository only, not Vellwyn
+itself.
+
+| Folder       | Plugin      | What it does                                                                     |
+| ------------ | ----------- | -------------------------------------------------------------------------------- |
+| `github/`    | GitHub card | Live cards for GitHub issues, pull requests and repositories                     |
+| `chart/`     | Chart       | A bar, line or donut chart, or one number, from a database. Ships inside the app |
+| `countdown/` | Countdown   | Counts the days to a date. Ships inside the app                                  |
+
+The manifest, permissions, limits and the `vellwyn` object are in [docs/reference.md](docs/reference.md).
+
+## Make one with an AI agent
+
+Paste this into your coding agent and finish the sentence:
+
+```
+Clone https://github.com/vellwyn/plugins, read AGENTS.md, and make a plugin that ...
+```
+
+## Make one by hand
+
+You need [Bun](https://bun.sh) 1.4.4.
+
+```sh
+bun install
+bun run new hello        # a small working plugin in hello/
+bun run preview hello    # try it on a local page, in the app's sandbox
+bun run check hello      # everything the app would refuse, with how to fix it
+bun run build hello      # dist/hello/manifest.json and dist/hello/bundle.js
+```
+
+`preview` prints a local address. The page has the block with switches for dark, read-only and narrow, undo, sample
+databases, the saved data and a log of requests. With `--shot` it saves pictures instead, using an installed Chrome,
+Chromium or Edge (`CHROME_PATH` points to another one). It can't show other members or the page around the block.
+
+## Load it in Vellwyn
+
+Open Settings > Plugins, and under "Developer mode" choose both `manifest.json` and `bundle.js`. Developer mode exists
+only:
+
+- in a workspace that isn't synced to a server, in the desktop app or on a self-hosted server, or
+- in a synced workspace on a self-hosted server started with `PLUGIN_DEV_MODE=on`.
+
+It is not in the web app at app.vellwyn.com, and never in a synced Vellwyn Cloud workspace. A local-only
+workspace in the desktop app has it also while you are connected to Vellwyn Cloud; that needs the newest desktop app. The plugin stays on that
+device: other members see only the fallback. After a change, build again and choose the files again. The app refuses an
+id that starts with `vellwyn.` or that is already installed, so give a changed copy of a plugin from here its own `id`.
+
+Only load code you trust.
+
+## Check a published build
+
+The plugins in the app's directory are signed, and the index lists the sha256 of every bundle:
+<https://artifacts.vellwyn.com/plugins/index.json> (its `payload` field is base64url-encoded JSON). To check that a
+published bundle comes from this source, use Bun 1.4.4 and the source of that version:
+
+```sh
+bun --version            # 1.4.4
+bun install
+bun run build github
+```
+
+The printed `sha256` must match the one in the index. For GitHub card 1.0.0 it starts with `16b9919`. Another Bun
+version can produce different bytes.
+
+## Issues and pull requests
+
+Bug reports and ideas are welcome as issues. Pull requests aren't accepted yet.

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plugin preview</title>
+<style>
+:root{color-scheme:light;--bg:#f9f9f8;--card:#fff;--text:#21201c;--muted:#63635e;--line:#dad9d6}
+:root.dark{color-scheme:dark;--bg:#111110;--card:#191918;--text:#eeeeec;--muted:#b5b3ad;--line:#3b3a37}
+body{margin:0;padding:16px;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
+h1{font-size:16px;margin:0 0 12px}
+h2{font-size:12px;color:var(--muted);margin:16px 0 4px}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:12px}
+label{display:flex;gap:4px;align-items:center}
+button,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:3px 10px}
+#stage{padding:16px;background:var(--bg)}
+#block{width:708px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#block.narrow{width:320px}
+iframe{display:block;width:100%;border:0}
+pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;margin:0;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#fallback-picture{max-width:360px;display:block;margin-top:8px;background:var(--card)}
+ul{margin:0;padding-left:16px;max-height:260px;overflow:auto;overflow-wrap:anywhere}
+#problems{color:#dd3137;white-space:pre-wrap}
+.muted{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<h1 id="title">Plugin preview</h1>
+<div class="controls">
+<label id="type-field">Block type <select id="type"></select></label>
+<label><input type="checkbox" id="dark"> Dark</label>
+<label><input type="checkbox" id="readonly"> Read-only</label>
+<label><input type="checkbox" id="narrow"> Narrow</label>
+<button type="button" id="undo">Undo</button>
+<button type="button" id="change-row">Change a row</button>
+<button type="button" id="reset">Reset data</button>
+</div>
+<div id="problems" role="alert"></div>
+<div id="stage" tabindex="-1"><div id="block"></div></div>
+<div role="status" id="toast"></div>
+<div id="opened"></div>
+<h2>Saved in the page</h2>
+<pre id="data"></pre>
+<h2>Saved on this device</h2>
+<pre id="stored"></pre>
+<p class="muted">Both are kept in this preview page's localStorage, per plugin, while the port stays the same.</p>
+<h2>Fallback (what people without the plugin see)</h2>
+<pre id="fallback-text"></pre>
+<img id="fallback-picture" alt="Drawing of the block" hidden>
+<h2>Log</h2>
+<ul id="log" aria-live="polite"></ul>
+<dialog id="picker" aria-label="Choose a database">
+<form method="dialog">
+<p>Choose a database</p>
+<button type="submit" value="sample">Tasks (12 rows)</button>
+<button type="submit" value="empty">Empty</button>
+<button type="submit" value="">Cancel</button>
+</form>
+</dialog>
+<script src="/page.js"></script>
+</body>
+</html>
