@@ -6,7 +6,8 @@ files: `manifest.json` (what it is and what it asks for) and `bundle.js` (one sc
 
 **Plugins arrive in a later Vellwyn release. Until then you can make and preview one here, but not load it.**
 
-**A plugin you make runs only on your own device. It can't be published in the store yet.**
+**A plugin you load yourself runs only on your own device. To offer it to everyone, [send it as a pull
+request](#publish-your-plugin): we review it before it can go into the store.**
 
 These plugins and the files in this repository are MIT licensed. That license covers this repository only, not Vellwyn
 itself.
@@ -79,6 +80,54 @@ The printed `sha256` must match the one in the index. For GitHub card 1.0.0 it s
 version can produce different bytes. The same goes for a large library with its own dependencies:
 those are not pinned here, so its bytes can differ a little.
 
-## Issues and pull requests
+## Publish your plugin
 
-Bug reports and ideas are welcome as issues. Pull requests aren't accepted yet.
+Send your plugin as a pull request to this repository. You keep the credit: `author` in the manifest is your name.
+
+1. **Fork** this repository, clone your fork and make a branch.
+2. **Make the plugin** in its own folder, `plugins/<name>/`, as above. In `manifest.json`, start the `id` with your
+   GitHub name, such as `yourname.habits`. It can't change later. Ids starting with `vellwyn.` are ours.
+3. **Test it:** `bun test`, `bun run typecheck` and `bun run check <name>` pass, and you looked at the pictures of
+   `bun run preview <name> --shot`.
+4. **Add the store page** (optional) in `plugins/<name>/listing/`, described below.
+5. **Open the pull request** to `main`, one plugin at a time. Say what the plugin does, why it needs each permission
+   and network host, and how you tested it.
+
+**What belongs in the pull request:** your folder in `plugins/`, and nothing else. If the plugin needs a package, also
+its line in `devDependencies` in `package.json`, with an exact version, and the changed `bun.lock`. Leave out `dist/`.
+A change to `sdk/`, `sandbox/` or `tools/` starts as an issue: they mirror the app.
+
+**What we look at:** what the code does with people's notes, whether it asks only for the permissions and hosts it
+needs, readable source (nothing minified or obfuscated), no passwords or keys, the licenses of what you bundle, and how
+it looks in light, dark and narrow. We may ask for changes or say no.
+
+**After the merge:** merging adds the source here; it doesn't publish the plugin. We build it from this source, sign it
+and put it in the store as a separate step, so it can take a while. By sending a pull request you agree to publish your
+code under the MIT license of this repository.
+
+**An update** is a new pull request with a higher `version` in the manifest. Data people saved with the old version must
+keep opening.
+
+### The store page
+
+`plugins/<name>/listing/listing.json`, with its pictures next to it:
+
+```json
+{
+  "category": "writing",
+  "about": "What it does, in a few sentences.\n- A line starting with a dash becomes a list item",
+  "images": [{ "light": "board-light.png", "dark": "board-dark.png", "alt": "A board with three habits" }],
+  "links": { "source": "https://github.com/vellwyn/plugins/tree/main/plugins/habits" },
+  "notes": { "1.0.0": "First release." }
+}
+```
+
+- `category` is `data`, `dates`, `developer`, `writing` or `other`.
+- At most 6 pictures, PNG, with lowercase file names. `dark` is optional and has the same size as `light`. Each is at
+  most 300 KB after we convert it to WebP.
+- `links` can also have `website` and `issues`. All are `https` addresses.
+
+## Issues
+
+Bug reports and ideas are welcome as [issues](https://github.com/vellwyn/plugins/issues). For a large plugin, open one
+before you start, so we can tell you early if it doesn't fit.
