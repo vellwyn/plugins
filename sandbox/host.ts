@@ -111,6 +111,8 @@ export interface HostOptions {
   document?: HostDocument;
   documents?: HostDocuments;
   readOnly(): boolean;
+  /** Pixels the app covers at the bottom of the frame (its pinned tabs). Passed on only with `fullHeight`. */
+  bottomInset?(): number;
   /** The frame element is the focused element. */
   focused(): boolean;
   /** The person clicked or pressed a key just now (`navigator.userActivation.isActive`). */
@@ -214,6 +216,7 @@ export class PluginHost {
   private queued: { patch: BlockPatch; done: ((error?: HostError) => void)[] } | null = null;
   private writeTimer: unknown = null;
   private lastData: string | null = null;
+  private lastInset = 0;
   private lastSave = Number.NEGATIVE_INFINITY;
   private readonly view: PluginView;
   private readonly session: DocumentSession | null;
@@ -275,6 +278,7 @@ export class PluginHost {
     this.lastData = data;
     const records = this.session?.open();
     const shortcuts = this.options.shortcuts?.();
+    this.lastInset = this.inset();
     this.options.post({
       type: 'init',
       apiVersion: API_VERSION,
@@ -285,6 +289,7 @@ export class PluginHost {
       ...(records ? { records } : {}),
       ...(shortcuts ? { shortcuts } : {}),
       readOnly: this.options.readOnly(),
+      bottomInset: this.lastInset,
       theme,
       locale,
       granted: [...manifest.permissions],
@@ -810,6 +815,20 @@ export class PluginHost {
     if (!this.started || this.disposed) return;
     const payload = { readOnly: this.options.readOnly() };
     this.options.post({ type: 'event', event: 'readOnly.changed', payload });
+  }
+
+  /** The pinned tabs came or went. Says nothing when the plugin already has this value. */
+  bottomInsetChanged(): void {
+    if (!this.started || this.disposed) return;
+    const bottomInset = this.inset();
+    if (bottomInset === this.lastInset) return;
+    this.lastInset = bottomInset;
+    this.options.post({ type: 'event', event: 'bottomInset.changed', payload: { bottomInset } });
+  }
+
+  private inset(): number {
+    if (this.view === 'block' || !this.options.manifest.fullHeight) return 0;
+    return this.options.bottomInset?.() ?? 0;
   }
 
   /** Writes what is waiting now: the tab is being hidden or closed. */

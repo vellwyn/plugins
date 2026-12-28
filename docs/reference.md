@@ -21,6 +21,7 @@ Unknown fields are refused.
 | `blocks`      | no       | 1 to 20 blocks                                                                                                      |
 | `documents`   | no       | 1 to 5 document types. Needs `apiVersion` 2 and the `documents` permission                                          |
 | `pages`       | no       | 1 to 3 menu pages. Needs `apiVersion` 2 and the `pages` permission. See [pages.md](pages.md)                        |
+| `fullHeight`  | no       | `true`: pages run behind the bar of pinned tabs. Needs `documents` or `pages`. See [pages.md](pages.md)             |
 
 A plugin has at least one of `blocks`, `documents` and `pages`.
 
@@ -85,8 +86,9 @@ the request, so in a browser the host must allow cross-origin requests.
 `sdk/sdk.ts` is its definition. In short:
 
 - `apiVersion`, `view` (`'block'`, `'document'` or `'page'`), `data`, `readOnly`, `theme`, `locale`, `blockType` (in a document,
-  its type; in a menu page, its document's type or else the page's id), `pluginId`, `granted`, `palette`
-- `onData`, `onTheme`, `onReadOnly`
+  its type; in a menu page, its document's type or else the page's id), `pluginId`, `granted`, `palette`, `bottomInset` (with
+  `fullHeight`, the height of the bar of pinned tabs over the page, else 0)
+- `onData`, `onTheme`, `onReadOnly`, `onBottomInset`
 - `block.setData(data, { fallback })`, `block.setFallback(fallback)`
 - `ui.resize`, `ui.toast`, `ui.openUrl`, `ui.leaveFocus`, `ui.pickDatabase`
 - `database.query`, `database.watch`, `database.unwatch`, `database.onChange`, `database.onRevoked`
@@ -116,5 +118,6 @@ The preview runs the same host and frame as the app, so permissions, hosts, size
 the app refuses, with the same error codes. Requests to the network are made by your browser. Saved data and device
 storage stay in your browser for that page, per plugin, as long as the port is the same (`--port <n>`). Databases are
 samples: they are not yours and nothing is written to them. A document gets the whole page with a top bar; "Second
-window" shows the same document twice, and another tab is one more window. The preview doesn't keep a document's
+window" shows the same document twice, and another tab is one more window. "Pinned tabs" shows the
+app's bar over the bottom of the page. The preview doesn't keep a document's
 history, so the 6 MB limit counts the records only. The server answers on `127.0.0.1` only.

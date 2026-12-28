@@ -9,8 +9,8 @@ whole pages the plugin draws, and **menu pages** in the sidebar. It is two files
 `apiVersion` 2). The app runs the script in a sandboxed frame, and the script reaches the app only through the global
 `vellwyn` object.
 
-A plugin you make here runs only on the person's own device, loaded in Vellwyn's developer mode. It can't be
-published in the store yet. Developer mode exists in a workspace that isn't synced to a server (desktop app or
+A plugin you make here runs only on the person's own device, loaded in Vellwyn's developer mode. To offer it to
+everyone, they send it as a pull request ("Publish your plugin" in [README.md](README.md)). Developer mode exists in a workspace that isn't synced to a server (desktop app or
 self-hosted server) and on self-hosted servers started with `PLUGIN_DEV_MODE=on`. It is not in the web app at
 app.vellwyn.com or in a synced Vellwyn Cloud workspace. A local-only workspace in the desktop app has it also while
 you are connected to Vellwyn Cloud; that needs the newest desktop app.
@@ -70,6 +70,8 @@ documents and menu pages also [docs/pages.md](docs/pages.md).
 - Read every record as unknown, so older data keeps opening.
 - Set a preview (text and a small SVG, under 100 KB) whenever content changes.
 - When `readOnly` is true, offer no editing. Load fonts before the first drawing.
+- Pinned tabs of the app sit over the bottom left of a page. By default the frame ends above them. A canvas or map sets
+  `"fullHeight": true` in the manifest and lifts its bottom controls by `vellwyn.bottomInset` (`onBottomInset`).
 - Images go through `files.put`; downloads through `ui.saveFile`, after a click.
 
 ## Design
@@ -112,7 +114,8 @@ documents and menu pages also [docs/pages.md](docs/pages.md).
 - How to load them: Vellwyn > Settings > Plugins > Developer mode, choose both. After a change, build and choose
   again. Members of a shared workspace see only the fallback.
 - What it accesses: each permission and host, in plain words.
-- That it runs only on their device and can't be published in the store yet.
+- That it runs only on their device. If they want it in the store, they can send a pull request: follow "Publish your
+  plugin" in [README.md](README.md).
 
 ## Limits on what you change
 
