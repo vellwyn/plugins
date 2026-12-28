@@ -39,6 +39,11 @@ style.textContent = `${(css as unknown as string).replace(
   (match, _quote, name: string) => (FONTS[name] ? `url(${FONTS[name]})` : match),
 )}
 html,body,#root{height:100%;width:100%;margin:0;overflow:hidden}
+html .excalidraw{--sab:calc(env(safe-area-inset-bottom,0px) + var(--bottom-inset,0px))}
+html .excalidraw .App-menu_bottom{bottom:calc(1rem + var(--bottom-inset,0px))}
+html .excalidraw:not(.excalidraw--mobile) .scroll-back-to-content{bottom:calc(30px + var(--bottom-inset,0px))}
+html .excalidraw .Toast{bottom:calc(10px + var(--bottom-inset,0px))}
+html .excalidraw .sidebar{bottom:var(--bottom-inset,0px)}
 ${HIDDEN.join(',')}{display:none!important}
 .loading{position:fixed;inset:0;display:grid;place-items:center;z-index:10000;background:var(--island-bg-color,Canvas);font:14px system-ui,sans-serif}`;
 document.head.append(style);

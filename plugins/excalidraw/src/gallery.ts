@@ -46,7 +46,8 @@ export function gallery(vellwyn: Vellwyn): void {
   const styles = el(
     'style',
     {},
-    'ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}' +
+    'html,body{height:auto;overflow:visible}body{padding-bottom:var(--bottom-inset,0px)}' +
+      'ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}' +
       '.drawing{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;padding:8px 12px}' +
       '.drawing span:first-child{overflow-wrap:anywhere;min-width:0}[hidden]{display:none !important}',
   );
