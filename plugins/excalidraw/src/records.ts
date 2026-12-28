@@ -28,7 +28,10 @@ export interface Changes {
   delete: string[];
 }
 
+/** The app takes 256 KB of UTF-8 for one record. */
 export const RECORD_BYTES = 250_000;
+export const bytesOf = (value: unknown): number =>
+  new TextEncoder().encode(JSON.stringify(value)).length;
 const stamp = (element: Element): string => `${element.version}:${element.versionNonce}`;
 const object = (value: unknown): Record<string, unknown> | null =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -40,6 +43,34 @@ export function asElement(value: unknown): Element | null {
   return found && typeof found.id === 'string' && typeof found.type === 'string'
     ? (found as Element)
     : null;
+}
+
+const missing = (value: unknown): boolean => value === undefined || value === null;
+const number = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value);
+const NUMBERS = ['x', 'y', 'width', 'height', 'angle', 'opacity', 'strokeWidth', 'roughness', 'seed'];
+const LISTS = ['groupIds', 'boundElements', 'pressures'];
+
+/** Whether Excalidraw can open it: one element without its points or its text stops the whole drawing. */
+export function readable(element: Element): boolean {
+  if (!NUMBERS.every((name) => missing(element[name]) || number(element[name]))) return false;
+  if (!LISTS.every((name) => missing(element[name]) || Array.isArray(element[name]))) return false;
+  const bound = (element.boundElements ?? []) as unknown[];
+  if (!bound.every((item) => typeof (item as Element | null)?.id === 'string')) return false;
+  if (['freedraw', 'line', 'arrow', 'draw'].includes(element.type)) {
+    return (
+      Array.isArray(element.points) &&
+      element.points.every(
+        (point) => Array.isArray(point) && number(point[0]) && number(point[1]),
+      )
+    );
+  }
+  if (element.type === 'text') {
+    return (
+      typeof element.text === 'string' &&
+      (number(element.fontSize) || typeof element.font === 'string')
+    );
+  }
+  return true;
 }
 
 export function asScene(value: unknown): Partial<Scene> {
@@ -75,7 +106,7 @@ export function elementsOf(records: Record<string, unknown>): Element[] {
 /** A stroke too long for one record keeps every second point until it fits. */
 export function fitted(element: Element): Element {
   let fit = element;
-  while (JSON.stringify(fit).length > RECORD_BYTES) {
+  while (bytesOf(fit) > RECORD_BYTES) {
     const points = fit.points;
     if (!Array.isArray(points) || points.length < 4) return fit;
     const keep = (_: unknown, i: number) => i % 2 === 0 || i === points.length - 1;
@@ -92,6 +123,8 @@ export function fitted(element: Element): Element {
 export class Saved {
   private elements = new Map<string, string>();
   private scene = '';
+  /** How many elements the last `diff` left out: too large for one record, so they aren't saved. */
+  tooLarge = 0;
 
   constructor(elements: readonly Element[], scene: Scene) {
     for (const element of elements) this.elements.set(element.id, stamp(element));
@@ -102,13 +135,20 @@ export class Saved {
   diff(elements: readonly Element[], scene: Scene): Changes {
     const changes: Changes = { set: {}, delete: [] };
     const present = new Set<string>();
+    this.tooLarge = 0;
     for (const element of elements) {
       if (element.isDeleted) continue;
       present.add(element.id);
       const next = stamp(element);
       if (this.elements.get(element.id) === next) continue;
+      const fit = fitted(element);
+      // A write is all or nothing: with this one in it, nothing else would be saved either.
+      if (bytesOf(fit) > RECORD_BYTES) {
+        this.tooLarge++;
+        continue;
+      }
       this.elements.set(element.id, next);
-      changes.set[`el:${element.id}`] = fitted(element);
+      changes.set[`el:${element.id}`] = fit;
     }
     for (const id of this.elements.keys()) {
       if (present.has(id)) continue;
@@ -159,11 +199,15 @@ export class Saved {
       if (mine && !mine.isDeleted && this.elements.get(id) === stamp(mine)) gone.add(id);
       this.elements.delete(id);
     }
-    return [
+    const merged = [
       ...reconcile(
         local.filter((element) => !gone.has(element.id)),
         remote,
       ),
     ];
+    // One that can't be shown here isn't in the drawing, and must not count as deleted from it.
+    const shown = new Set(merged.map((element) => element.id));
+    for (const { id } of remote) if (!shown.has(id)) this.elements.delete(id);
+    return merged;
   }
 }

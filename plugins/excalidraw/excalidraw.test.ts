@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { previewSvg, previewText, SVG_BYTES } from './src/preview';
-import { type Element, elementsOf, fitted, RECORD_BYTES, Saved, type Scene } from './src/records';
+import {
+  bytesOf,
+  type Element,
+  elementsOf,
+  fitted,
+  RECORD_BYTES,
+  readable,
+  Saved,
+  type Scene,
+} from './src/records';
 
 const scene: Scene = { viewBackgroundColor: '#ffffff', gridModeEnabled: false };
 const el = (id: string, version = 1, more: Record<string, unknown> = {}): Element => ({
@@ -55,6 +64,46 @@ describe('records', () => {
     expect(JSON.stringify(small).length).toBeLessThanOrEqual(RECORD_BYTES);
     expect((small.points as number[][]).at(-1)).toEqual([39_999, 39_999]);
   });
+
+  test('an element too large for a record is left out, and the rest is saved', () => {
+    // Under the limit in characters, over it in bytes, which is what the app counts.
+    const text = '漢'.repeat(120_000);
+    const big = el('big', 1, { type: 'text', text });
+    expect(JSON.stringify(big).length).toBeLessThan(RECORD_BYTES);
+    expect(bytesOf(big)).toBeGreaterThan(RECORD_BYTES);
+    const saved = new Saved([], scene);
+    expect(saved.diff([big, el('a')], scene)).toEqual({ set: { 'el:a': el('a') }, delete: [] });
+    expect(saved.tooLarge).toBe(1);
+    // Still counted without a change, and nothing to delete once it is gone.
+    expect(saved.diff([big, el('a')], scene)).toEqual({ set: {}, delete: [] });
+    expect(saved.tooLarge).toBe(1);
+    expect(saved.diff([el('a')], scene)).toEqual({ set: {}, delete: [] });
+    expect(saved.tooLarge).toBe(0);
+  });
+
+  test('an element that grew too large keeps its last saved version', () => {
+    const saved = new Saved([el('a')], scene);
+    const big = el('a', 2, { type: 'text', text: '漢'.repeat(120_000) });
+    expect(saved.diff([big], scene)).toEqual({ set: {}, delete: [] });
+    expect(Object.keys(saved.diff([el('a', 3)], scene).set)).toEqual(['el:a']);
+    expect(saved.diff([], scene).delete).toEqual(['el:a']);
+  });
+
+  test.each([
+    ['a stroke without points', { type: 'freedraw' }],
+    ['an arrow without points', { type: 'arrow' }],
+    ['a line with a broken point', { type: 'line', points: [[0, 0], null] }],
+    ['a text without its words', { type: 'text', fontSize: 20 }],
+    ['a place that is not a number', { x: 'left' }],
+    ['groups that are not a list', { groupIds: 'g' }],
+    ['an attached item that is empty', { boundElements: [null] }],
+  ])('%s can not be opened', (_, more) => expect(readable(el('a', 1, more))).toBe(false));
+
+  test('ordinary elements can be opened', () => {
+    expect(readable(el('a'))).toBe(true);
+    expect(readable(el('a', 1, { type: 'arrow', points: [[0, 0], [5, 5]] }))).toBe(true);
+    expect(readable(el('a', 1, { type: 'text', text: '', fontSize: 20 }))).toBe(true);
+  });
 });
 
 describe('merge', () => {
@@ -68,6 +117,17 @@ describe('merge', () => {
     );
     expect(merged.map((e) => e.version)).toEqual([2, 3]);
     expect(Object.keys(saved.diff(merged, scene).set)).toEqual(['el:b']);
+  });
+
+  test('a remote element that can not be shown is not deleted from the document', () => {
+    const saved = new Saved([el('a')], scene);
+    const merged = saved.merge(
+      { set: { 'el:x': el('x', 1, { type: 'freedraw' }) }, delete: [] },
+      [el('a')],
+      (local, remote) => reconcile(local, remote.filter(readable)),
+    );
+    expect(merged.map((e) => e.id)).toEqual(['a']);
+    expect(saved.diff(merged, scene)).toEqual({ set: {}, delete: [] });
   });
 
   test('a remote deletion removes the element, unless it has an edit nobody has seen', () => {

@@ -18,6 +18,7 @@ import {
   type Changes,
   type Element,
   elementsOf,
+  readable,
   Saved,
   type Scene,
 } from './records';
@@ -111,10 +112,29 @@ function App({ vellwyn, excalidraw, menu }: AppProps) {
   );
 }
 
+/** The elements Excalidraw can open. The others stay in the document as they are. */
+function restored(elements: Element[]): Element[] {
+  const restore = (list: Element[]) => restoreElements(list as Any, null) as unknown as Element[];
+  const good = elements.filter(readable);
+  try {
+    return restore(good);
+  } catch {
+    return good.flatMap((element) => {
+      try {
+        return restore([element]);
+      } catch {
+        return [];
+      }
+    });
+  }
+}
+
 export function start(vellwyn: Vellwyn): void {
   Object.assign(globalThis, { __licenses__: LICENSES });
   const records = vellwyn.document.records as Record<string, unknown>;
-  const initial = restoreElements(elementsOf(records) as Any, null) as unknown as Element[];
+  const held = elementsOf(records);
+  const initial = restored(held);
+  const damaged = held.filter((element) => !element.isDeleted && !readable(element)).length;
   const scene: Scene = {
     viewBackgroundColor: '#ffffff',
     gridModeEnabled: false,
@@ -130,13 +150,28 @@ export function start(vellwyn: Vellwyn): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   let files = Promise.resolve();
-  let warned = '';
+  /** What isn't saved right now, and why. */
+  const problems = new Map<string, string>();
+  let told = '';
 
-  const warn = (message: string) => {
-    if (message === warned) return;
-    warned = message;
-    api?.setToast({ message, closable: true, duration: 6000 });
+  const say = (message: string) => api?.setToast({ message, closable: true, duration: 6000 });
+
+  /** Stays on screen until all is saved. Once closed, it comes back with the next edit. */
+  const problem = (key: string, message: string | null) => {
+    if (message) problems.set(key, message);
+    else problems.delete(key);
+    const all = [...new Set(problems.values())].join(' ');
+    // A message is itself a change to Excalidraw, which saves again: only an edit may bring it back.
+    const edits = (api.getSceneElementsIncludingDeleted() as Element[]).reduce(
+      (sum, element) => sum + element.version,
+      0,
+    );
+    const next = all && `${edits} ${all}`;
+    if (next === told) return;
+    told = next;
+    api.setToast(all ? { message: all, closable: true, duration: Number.POSITIVE_INFINITY } : null);
   };
+  const reason = (error: unknown): string => (error instanceof Error ? error.message : '');
 
   const currentScene = (): Scene => {
     const state = api.getAppState();
@@ -161,14 +196,16 @@ export function start(vellwyn: Vellwyn): void {
 
   /** Whether the app took the changes. */
   const write = async (changes: Changes): Promise<boolean> => {
-    if (!changes.delete.length && !Object.keys(changes.set).length) return true;
     try {
-      await vellwyn.document.update(changes);
-      preview();
+      if (changes.delete.length || Object.keys(changes.set).length) {
+        await vellwyn.document.update(changes);
+        preview();
+      }
+      problem('write', null);
       return true;
     } catch (error) {
       saved.forget(changes);
-      warn(`Not saved. ${error instanceof Error ? error.message : ''}`);
+      problem('write', `Not saved. ${reason(error)}`);
       return false;
     }
   };
@@ -178,6 +215,9 @@ export function start(vellwyn: Vellwyn): void {
     const used = new Set(
       (api.getSceneElements() as Element[]).map((element) => element.fileId as string | undefined),
     );
+    for (const key of problems.keys()) {
+      if (key.startsWith('file:') && !used.has(key.slice(5))) problem(key, null);
+    }
     for (const file of Object.values(api.getFiles()) as Any[]) {
       if (stored.has(file.id) || !used.has(file.id)) continue;
       stored.add(file.id);
@@ -193,9 +233,10 @@ export function start(vellwyn: Vellwyn): void {
           const kept = await write({ set: { [`file:${file.id}`]: { ref, type } }, delete: [] });
           // Refused: tried again with the next change, or the picture is gone after a reload.
           if (!kept) stored.delete(file.id);
+          problem(`file:${file.id}`, null);
         } catch (error) {
           stored.delete(file.id);
-          warn(`A picture was not saved. ${error instanceof Error ? error.message : ''}`);
+          problem(`file:${file.id}`, `A picture was not saved. ${reason(error)}`);
         }
       });
     }
@@ -232,7 +273,14 @@ export function start(vellwyn: Vellwyn): void {
     timer = undefined;
     // A drag or a stroke is saved once, when it ends.
     if (down || vellwyn.readOnly || !api || api.getAppState().isLoading) return;
-    void write(saved.diff(api.getSceneElements(), currentScene()));
+    const changes = saved.diff(api.getSceneElements(), currentScene());
+    problem(
+      'size',
+      saved.tooLarge
+        ? `Not saved: ${saved.tooLarge === 1 ? 'one item is' : `${saved.tooLarge} items are`} too large. Split it into smaller parts. The rest is saved.`
+        : null,
+    );
+    void write(changes);
     storePictures();
   };
   const schedule = () => {
@@ -262,7 +310,7 @@ export function start(vellwyn: Vellwyn): void {
       (local, remote) =>
         reconcileElements(
           local as Any,
-          restoreElements(remote as Any, null) as Any,
+          restored(remote) as Any,
           api.getAppState(),
         ) as unknown as Element[],
     );
@@ -279,13 +327,8 @@ export function start(vellwyn: Vellwyn): void {
     (name: string, type: string, make: () => Promise<Uint8Array> | Uint8Array) => () => {
       Promise.resolve(make())
         .then((bytes) => vellwyn.ui.saveFile(name, bytes, type))
-        // Said every time, not once as `warn` does: each is an answer to a click.
         .catch((error: unknown) =>
-          api.setToast({
-            message: `Not saved. ${error instanceof Error ? error.message : ''}`,
-            closable: true,
-            duration: 6000,
-          }),
+          say(`Not saved. ${reason(error)}`),
         );
     };
 
@@ -330,12 +373,16 @@ export function start(vellwyn: Vellwyn): void {
           api = value;
           want(records);
           void loadPictures();
+          if (damaged) {
+            const items = damaged === 1 ? 'One item' : `${damaged} items`;
+            setTimeout(() => say(`${items} in this drawing cannot be read. The rest is shown.`), 500);
+          }
         },
         onChange: schedule,
         onLinkOpen: (element: Any, event: Event) => {
           event.preventDefault();
           if (!element.link) return;
-          vellwyn.ui.openUrl(element.link).catch(() => warn('This link can not be opened.'));
+          vellwyn.ui.openUrl(element.link).catch(() => say('This link cannot be opened.'));
         },
       },
     }),
