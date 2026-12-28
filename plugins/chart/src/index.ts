@@ -1,6 +1,6 @@
-import type { DatabaseResult } from '../../sdk/protocol';
-import type { Vellwyn } from '../../sdk/sdk';
-import { clip, el, mount } from '../../sdk/ui';
+import type { DatabaseResult } from '../../../sdk/protocol';
+import type { Vellwyn } from '../../../sdk/sdk';
+import { clip, el, mount } from '../../../sdk/ui';
 import {
   type Config,
   defaultGroup,
@@ -27,6 +27,8 @@ let problem: string | null = null;
 let settings = false;
 let watching = '';
 let saved = '';
+/** The frame's width as last seen; a hidden block reports 0 and keeps it. */
+let width = innerWidth;
 
 const series = () => {
   const p = vellwyn.palette;
@@ -43,8 +45,9 @@ const fixedColors = (): Colors => {
   return { text: gray, muted: gray, grid: gray, series: series() };
 };
 
-const picture = (c: Config, r: DatabaseResult, colors: Colors) =>
-  drawChart(c.kind, groups(r, c), total(r, c), colors, summary(r, c));
+/** Without a width the picture is the full one: what is saved doesn't depend on the screen it was made on. */
+const picture = (c: Config, r: DatabaseResult, colors: Colors, available?: number) =>
+  drawChart(c.kind, groups(r, c), total(r, c), colors, summary(r, c), available);
 
 /** Keeps the block's data and fallback in step with what is shown. */
 function save(): void {
@@ -226,7 +229,13 @@ const redraw = mount((root) => {
     : null;
   const chart = el('div');
   // Built by `drawChart` with every value escaped; it lives in this frame only.
-  chart.innerHTML = picture(config, result, themeColors());
+  chart.innerHTML = picture(
+    config,
+    result,
+    themeColors(),
+    // The frame less the padding of `<main>`.
+    width > 0 ? width - 24 : undefined,
+  );
   root.replaceChildren(
     el('div', { class: 'top' }, el('strong', {}, config.title || 'Chart'), toggle),
     ...(settings && writable ? [panel(config, result)] : []),
@@ -255,5 +264,11 @@ vellwyn.database.onRevoked(({ databaseId }) => {
   redraw();
 });
 
+// Another width needs another picture, and the block's height follows.
+addEventListener('resize', () => {
+  if (innerWidth === 0 || innerWidth === width) return;
+  width = innerWidth;
+  redraw();
+});
 redraw();
 void load();

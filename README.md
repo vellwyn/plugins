@@ -1,7 +1,8 @@
 # Vellwyn plugins
 
-A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app. It is two files: `manifest.json` (what it
-is and what it asks for) and `bundle.js` (one script of at most 1 MB) that runs in a sandboxed frame.
+A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app, or whole pages of its own. It is two
+files: `manifest.json` (what it is and what it asks for) and `bundle.js` (one script, at most 1 MB, or 6 MB with
+`apiVersion` 2) that runs in a sandboxed frame.
 
 **Plugins arrive in a later Vellwyn release. Until then you can make and preview one here, but not load it.**
 
@@ -10,13 +11,16 @@ is and what it asks for) and `bundle.js` (one script of at most 1 MB) that runs 
 These plugins and the files in this repository are MIT licensed. That license covers this repository only, not Vellwyn
 itself.
 
-| Folder       | Plugin      | What it does                                                                     |
-| ------------ | ----------- | -------------------------------------------------------------------------------- |
-| `github/`    | GitHub card | Live cards for GitHub issues, pull requests and repositories                     |
-| `chart/`     | Chart       | A bar, line or donut chart, or one number, from a database. Ships inside the app |
-| `countdown/` | Countdown   | Counts the days to a date. Ships inside the app                                  |
+| Folder               | Plugin      | What it does                                                                     |
+| -------------------- | ----------- | -------------------------------------------------------------------------------- |
+| `plugins/github/`    | GitHub card | Live cards for GitHub issues, pull requests and repositories                     |
+| `plugins/chart/`     | Chart       | A bar, line or donut chart, or one number, from a database. Ships inside the app |
+| `plugins/countdown/` | Countdown   | Counts the days to a date. Ships inside the app                                  |
 
-The manifest, permissions, limits and the `vellwyn` object are in [docs/reference.md](docs/reference.md).
+Every plugin has its own folder in `plugins/`; the commands take the folder's name.
+
+The manifest, permissions, limits and the `vellwyn` object are in [docs/reference.md](docs/reference.md); how to make
+a plugin draw a whole page is in [docs/pages.md](docs/pages.md).
 
 ## Make one with an AI agent
 
@@ -32,13 +36,15 @@ You need [Bun](https://bun.sh) 1.4.4.
 
 ```sh
 bun install
-bun run new hello        # a small working plugin in hello/
+bun run new hello        # a small working block in plugins/hello/
+bun run new list --document   # a full page: a shared list
+bun run new habits --page     # a sidebar item with a shared page
 bun run preview hello    # try it on a local page, in the app's sandbox
 bun run check hello      # everything the app would refuse, with how to fix it
 bun run build hello      # dist/hello/manifest.json and dist/hello/bundle.js
 ```
 
-`preview` prints a local address. The page has the block with switches for dark, read-only and narrow, undo, sample
+`preview` prints a local address. The page has the plugin with switches for dark, read-only and narrow, undo, sample
 databases, the saved data and a log of requests. With `--shot` it saves pictures instead, using an installed Chrome,
 Chromium or Edge (`CHROME_PATH` points to another one). It can't show other members or the page around the block.
 
@@ -70,7 +76,8 @@ bun run build github
 ```
 
 The printed `sha256` must match the one in the index. For GitHub card 1.0.0 it starts with `16b9919`. Another Bun
-version can produce different bytes.
+version can produce different bytes. The same goes for a large library with its own dependencies:
+those are not pinned here, so its bytes can differ a little.
 
 ## Issues and pull requests
 

@@ -4,9 +4,10 @@ Instructions for AI agents. A person asked you for a plugin; this repository is 
 
 ## What a plugin is
 
-A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app. It is two files, `manifest.json` and
-`bundle.js` (at most 1 MB). The app runs the script in a sandboxed frame, one per block, and the script reaches the
-app only through the global `vellwyn` object.
+A plugin adds to [Vellwyn](https://vellwyn.com), a note app: **blocks** inside pages, **documents**, which are
+whole pages the plugin draws, and **menu pages** in the sidebar. It is two files, `manifest.json` and `bundle.js` (at most 1 MB, or 6 MB with
+`apiVersion` 2). The app runs the script in a sandboxed frame, and the script reaches the app only through the global
+`vellwyn` object.
 
 A plugin you make here runs only on the person's own device, loaded in Vellwyn's developer mode. It can't be
 published in the store yet. Developer mode exists in a workspace that isn't synced to a server (desktop app or
@@ -14,22 +15,28 @@ self-hosted server) and on self-hosted servers started with `PLUGIN_DEV_MODE=on`
 app.vellwyn.com or in a synced Vellwyn Cloud workspace. A local-only workspace in the desktop app has it also while
 you are connected to Vellwyn Cloud; that needs the newest desktop app.
 
-Read [docs/reference.md](docs/reference.md) for the manifest, permissions, limits and the `vellwyn` object.
+Read [docs/reference.md](docs/reference.md) for the manifest, permissions, limits and the `vellwyn` object, and for
+documents and menu pages also [docs/pages.md](docs/pages.md).
 
 ## Steps
 
 1. **Install** (needs [Bun](https://bun.sh) 1.4.4): `bun install`
-2. **New:** `bun run new <folder> --name "My plugin"`. It writes a working counter with a test. Replace it.
+2. **New:** `bun run new <folder> --name "My plugin"` writes a block (a counter) with a test to `plugins/<folder>/`;
+   add `--document` for a full page (a shared list, one record per item), or `--page` for the same as a sidebar item.
+   Replace it. Every plugin has its own folder in `plugins/`; change nothing outside yours.
 3. **Write.** Keep logic that needs no page in its own file (`src/logic.ts`) and test it. `src/index.ts` draws the
-   block with the helpers in `sdk/ui.ts` (`el`, `mount`). Look at `countdown/`, `github/` and `chart/` for examples.
+   plugin with the helpers in `sdk/ui.ts` (`el`, `mount`). Look at `countdown/`, `github/` and `chart/` in
+   `plugins/` for examples.
 
-4. **Look at it:** `bun run preview <folder> --shot` runs the block in the app's sandbox, with the app's limits, in an
+4. **Look at it:** `bun run preview <folder> --shot` runs the plugin in the app's sandbox, with the app's limits, in an
    installed Chrome, Chromium or Edge (no window). It saves `light.png`, `dark.png`, `narrow.png` and `read-only.png`
    in `dist/<folder>/preview/`. **Open the pictures and look at them**: it exiting well doesn't mean the block looks
    right. Fix what you see and take them again.
    - A new block is empty. Take a filled state too, and look at it:
      `--data '{"count": 3}'` (or `--data @file.json`) starts with saved data; `--click "Save"` and
      `--type "Title=Launch"` act first, by the name a screen reader would say, in the order given.
+   - For a document, `--data` is the records: `--data '{"item:a":{"text":"Milk","done":false,"at":1}}'`. In the
+     browser, "Second window" shows what a change does to another window.
    - `--database sample` (12 rows, varied property types) or `--database empty` says what the database picker returns. Its due dates
      are around today: some overdue, some this week, some later.
      `--block <type>` picks a block type, `--json` gives the result as data.
@@ -55,11 +62,22 @@ Read [docs/reference.md](docs/reference.md) for the manifest, permissions, limit
 - The block is as tall as the last `vellwyn.ui.resize` said. `mount` sends it on each redraw, so redraw when the width
   changes too (`bun run new` shows how), or a narrow block cuts off its last lines.
 
+## Rules for documents
+
+- One record per item, with a random id. Never the whole content in one record.
+- Merge `document.onChange` into what is on screen; never rebuild the field a person is typing in.
+- Save when an edit ends (drop, leaving a field, a pause), not on every key or pointer move.
+- Read every record as unknown, so older data keeps opening.
+- Set a preview (text and a small SVG, under 100 KB) whenever content changes.
+- When `readOnly` is true, offer no editing. Load fonts before the first drawing.
+- Images go through `files.put`; downloads through `ui.saveFile`, after a click.
+
 ## Design
 
 - Use the theme's colors through the CSS variables `mount` sets (`var(--foreground)`, `var(--card)`,
   `var(--border)`, `var(--primary)`, `var(--muted-foreground)`). No fixed colors: the app has light and dark.
-- Blocks sit in a page column and can be narrow. Let content wrap; never require a wide screen.
+- Blocks sit in a page column and can be narrow; pages open on phones too. Let content wrap; never require a wide
+  screen.
 - Show clear states: empty (what to do first), loading, error (with a way to try again) and read-only (no editing
   controls).
 - Ask for the fewest permissions and hosts. People see them before loading the plugin.

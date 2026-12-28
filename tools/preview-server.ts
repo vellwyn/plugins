@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { inlineScript, renderFramePage } from '../sandbox/frame/page';
 import type { PluginManifest } from '../sandbox/manifest';
-import { bundle, MAX_BUNDLE_BYTES } from './bundle';
+import { bundle, tooLarge } from './bundle';
+import { pluginPath } from './folders';
 import { readManifest } from './manifest-problems';
 import type { PreviewState } from './preview-page';
 import { formatProblem } from './problems';
@@ -37,10 +38,9 @@ async function build(root: string, folder: string): Promise<Built> {
   const { manifest, problems } = await readManifest(root, folder);
   if (!manifest) return { problems: problems.map(formatProblem) };
   try {
-    const code = await bundle(join(root, folder));
-    if (code.length > MAX_BUNDLE_BYTES) {
-      return { problems: [`The bundle is ${code.length} bytes. The app takes at most 1 MB.`] };
-    }
+    const code = await bundle(join(root, pluginPath(folder)));
+    const large = tooLarge(code.length, manifest.apiVersion);
+    if (large) return { problems: [large] };
     return { manifest, code: new TextDecoder().decode(code) };
   } catch (error) {
     const logs = error instanceof AggregateError ? error.errors : [error];
@@ -126,9 +126,9 @@ export async function startPreview(options: PreviewOptions) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   if (options.watch) {
-    let seen = await stamp(join(root, folder));
+    let seen = await stamp(join(root, pluginPath(folder)));
     const poll = async () => {
-      const now = await stamp(join(root, folder));
+      const now = await stamp(join(root, pluginPath(folder)));
       if (now !== seen) {
         seen = now;
         const next = await build(root, folder);

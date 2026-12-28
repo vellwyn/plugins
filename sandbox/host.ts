@@ -9,19 +9,24 @@ import {
   parseGrants,
   utf8Length,
 } from './plugin-block';
+import { DocumentSession, type HostDocument } from './document-host';
 import { HostError } from './errors';
 import { PluginLimiter } from './limiter';
 import type { PluginManifest } from './manifest';
 import { checkFetchHeaders, checkFetchUrl, FETCH_TIMEOUT_MS, pluginFetch } from './net';
 import {
   API_VERSION,
+  type AppShortcut,
   type DatabaseResult,
+  type DocumentInfo,
   type HostMessage,
   METHODS,
   type Method,
   type Permission,
   type PluginTheme,
+  type PluginView,
 } from '../sdk/protocol';
+import { checkSaveFile } from './save-file';
 import { cleanDatabase, record, string, toJson } from './values';
 
 export const WRITE_WINDOW_MS = 250;
@@ -34,6 +39,8 @@ export const PICKER_CANCELS = 3;
 export const STORAGE_KEY_MAX = 200;
 export const STORAGE_MAX_BYTES = 1024 * 1024;
 export const QUERY_MAX_ROWS = 5000;
+export const SAVE_FILE_WINDOW_MS = 2000;
+export const DOCUMENT_TITLE_MAX = 200;
 
 /** `ok` means a plain database this person may read. Anything else is refused. */
 export type DatabaseState = 'ok' | 'encrypted' | 'trashed' | 'missing';
@@ -58,6 +65,17 @@ export interface HostStorage {
   usedBytes(exceptKey: string): Promise<number>;
 }
 
+/** This plugin's own documents. The app filters by plugin and type; the host never sees other pages. */
+export interface HostDocuments {
+  list(): DocumentInfo[];
+  /** The person's role lets them make pages. */
+  canCreate(): boolean;
+  /** The new page's id. */
+  create(type: string, title: string): string;
+  /** `false` when the id isn't one of this plugin's documents. */
+  open(id: string): boolean;
+}
+
 export type BlockPatch = Partial<
   Pick<
     PluginBlockAttrs,
@@ -73,23 +91,42 @@ export interface Timers {
 
 export interface HostOptions {
   manifest: PluginManifest;
+  /** Default `'block'`. */
+  view?: PluginView;
+  /** The block type, or the document type outside a block. */
   blockType: string;
   /** The frame's `contentWindow`. Messages from any other source are ignored. */
   frameWindow: () => unknown;
   post(message: HostMessage): void;
   /** What `init` needs from the app at the moment the frame is ready. */
   init(): { theme: PluginTheme; locale: string; code: string };
-  block: {
+  /** A block view only. */
+  block?: {
     /** The current, already checked attributes (`readPluginAttrs`). */
     read(): PluginBlockAttrs;
     /** One transaction. `history: false` keeps it out of undo. */
     write(patch: BlockPatch, options: { history: boolean }): void;
   };
+  /** A document view, or a menu page with a shared document. */
+  document?: HostDocument;
+  documents?: HostDocuments;
   readOnly(): boolean;
   /** The frame element is the focused element. */
   focused(): boolean;
-  /** Says whether an SVG is safe to save: the app's SVG check. */
-  checkSvg(svg: string): boolean;
+  /** The person clicked or pressed a key just now (`navigator.userActivation.isActive`). */
+  activated?(): boolean;
+  /**
+   * Says whether an SVG is safe to save: the app's SVG check. `'file'` is for a file the person saves, which may
+   * carry its own fonts and pictures.
+   */
+  checkSvg(svg: string, mode?: 'file'): boolean;
+  /** The type a file's first bytes say it is. Needed for files. */
+  sniff?(head: Uint8Array): string;
+  /** Offers a download. */
+  saveFile?(name: string, bytes: Uint8Array, type: string): void;
+  /** The app shortcuts that win over the plugin. */
+  shortcuts?(): AppShortcut[];
+  shortcut?(name: string): void;
   resize(height: number): void;
   toast(message: string): void;
   openUrl(url: string): void;
@@ -117,7 +154,42 @@ const PERMISSION_OF: Partial<Record<Method, Permission>> = {
   'storage.set': 'storage',
   'storage.delete': 'storage',
   'net.fetch': 'network',
+  'files.put': 'files',
+  'files.get': 'files',
+  'document.update': 'documents',
+  'document.setPreview': 'documents',
+  'documents.list': 'documents',
+  'documents.create': 'documents',
+  'documents.open': 'documents',
 };
+
+/** Refused to a version 1 plugin, whatever it declares. */
+const VERSION_2 = new Set<Method>([
+  'document.update',
+  'document.setPreview',
+  'files.put',
+  'files.get',
+  'ui.saveFile',
+  'documents.list',
+  'documents.create',
+  'documents.open',
+]);
+
+/** Which views a method belongs to: everything not listed works in all of them. */
+const NEEDS_BLOCK = new Set<Method>(['block.setData', 'block.setFallback', 'ui.resize']);
+const NEEDS_DOCUMENT = new Set<Method>([
+  'document.update',
+  'document.setPreview',
+  'files.put',
+  'files.get',
+]);
+/** A grant is kept in the block or in the document, so one of them must be there. */
+const NEEDS_GRANTS = new Set<Method>([
+  'ui.pickDatabase',
+  'database.query',
+  'database.watch',
+  'database.unwatch',
+]);
 
 interface Watch {
   stop(): void;
@@ -142,11 +214,35 @@ export class PluginHost {
   private queued: { patch: BlockPatch; done: ((error?: HostError) => void)[] } | null = null;
   private writeTimer: unknown = null;
   private lastData: string | null = null;
+  private lastSave = Number.NEGATIVE_INFINITY;
+  private readonly view: PluginView;
+  private readonly session: DocumentSession | null;
 
   constructor(options: HostOptions) {
     this.options = options;
     this.timers = options.timers ?? defaultTimers;
     this.limiter = options.limiter ?? new PluginLimiter();
+    this.view = options.view ?? 'block';
+    this.session =
+      this.view !== 'block' && options.document && options.manifest.apiVersion >= 2
+        ? new DocumentSession({
+            document: options.document,
+            version: options.manifest.version,
+            readOnly: () => options.readOnly(),
+            checkSvg: (svg) => options.checkSvg(svg),
+            sniff: (head) => options.sniff?.(head) ?? '',
+            post: (message) => options.post(message),
+            limiter: this.limiter,
+            timers: this.timers,
+          })
+        : null;
+  }
+
+  private get block(): NonNullable<HostOptions['block']> {
+    if (this.view !== 'block' || !this.options.block) {
+      throw new HostError('UNSUPPORTED', 'Only a block can do this.');
+    }
+    return this.options.block;
   }
 
   /** Feed every `message` event of the app window here. */
@@ -162,7 +258,9 @@ export class PluginHost {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'ready') this.ready();
     else if (message.type === 'stopped') this.options.stopped?.();
-    else if (message.type === 'request' && this.started && Number.isSafeInteger(message.id)) {
+    else if (message.type === 'shortcut' && this.started) {
+      this.shortcut((message as { name?: unknown }).name);
+    } else if (message.type === 'request' && this.started && Number.isSafeInteger(message.id)) {
       void this.respond(message.id as number, message.method, message.params);
     }
   }
@@ -173,14 +271,19 @@ export class PluginHost {
     this.started = true;
     const { manifest, blockType } = this.options;
     const { theme, locale, code } = this.options.init();
-    const attrs = this.options.block.read();
-    this.lastData = attrs.data;
+    const data = this.view === 'block' ? this.block.read().data : '';
+    this.lastData = data;
+    const records = this.session?.open();
+    const shortcuts = this.options.shortcuts?.();
     this.options.post({
       type: 'init',
       apiVersion: API_VERSION,
       pluginId: manifest.id,
+      view: this.view,
       blockType,
-      data: attrs.data ? JSON.parse(attrs.data) : null,
+      data: data ? JSON.parse(data) : null,
+      ...(records ? { records } : {}),
+      ...(shortcuts ? { shortcuts } : {}),
       readOnly: this.options.readOnly(),
       theme,
       locale,
@@ -215,6 +318,16 @@ export class PluginHost {
       throw new HostError('UNSUPPORTED', 'Unknown method.');
     }
     const name = method as Method;
+    if (VERSION_2.has(name) && this.options.manifest.apiVersion < 2) {
+      throw new HostError('UNSUPPORTED', 'This needs apiVersion 2.');
+    }
+    if (
+      (NEEDS_BLOCK.has(name) && this.view !== 'block') ||
+      (NEEDS_DOCUMENT.has(name) && !this.session) ||
+      (NEEDS_GRANTS.has(name) && this.view !== 'block' && !this.session)
+    ) {
+      throw new HostError('UNSUPPORTED', 'This does not work here.');
+    }
     const permission = PERMISSION_OF[name];
     if (permission && !this.options.manifest.permissions.includes(permission)) {
       throw new HostError('PERMISSION_DENIED', `The plugin does not declare ${permission}.`);
@@ -250,7 +363,67 @@ export class PluginHost {
         return this.storageDelete(record(params));
       case 'net.fetch':
         return this.netFetch(record(params));
+      case 'document.update':
+        return this.session?.update(record(params));
+      case 'document.setPreview':
+        return this.session?.setPreview(record(params));
+      case 'files.put':
+        return this.session?.putFile(record(params));
+      case 'files.get':
+        return this.session?.getFile(record(params));
+      case 'ui.saveFile':
+        return this.saveFile(record(params));
+      case 'documents.list':
+        return this.documents.list();
+      case 'documents.create':
+        return this.createDocument(record(params));
+      case 'documents.open':
+        return this.openDocument(record(params));
     }
+  }
+
+  // The plugin's own documents
+
+  private get documents(): HostDocuments {
+    if (!this.options.documents) throw new HostError('UNSUPPORTED', 'This does not work here.');
+    return this.options.documents;
+  }
+
+  /** Focus alone isn't enough: a full page has it nearly all the time. */
+  private clicked(): void {
+    if (!this.options.focused() || !this.options.activated?.()) {
+      throw new HostError('PERMISSION_DENIED', 'Click the plugin first.');
+    }
+  }
+
+  private createDocument(params: Record<string, unknown>): string {
+    const documents = this.documents;
+    const type = string(params.type, 'type');
+    if (!this.options.manifest.documents?.some((d) => d.type === type)) {
+      throw new HostError('BAD_REQUEST', 'The plugin has no document of that type.');
+    }
+    const title = string(params.title, 'title');
+    if (title.length > DOCUMENT_TITLE_MAX) {
+      throw new HostError('TOO_LARGE', 'The title is over 200 characters.');
+    }
+    if (!documents.canCreate()) throw new HostError('READ_ONLY', 'You can not make pages here.');
+    this.clicked();
+    if (!this.limiter.takeCreate(this.timers.now())) {
+      throw new HostError('RATE_LIMITED', 'One new document every 2 seconds, 20 an hour.');
+    }
+    return documents.create(type, title);
+  }
+
+  private openDocument(params: Record<string, unknown>): null {
+    const documents = this.documents;
+    const id = string(params.id, 'id');
+    this.clicked();
+    if (!this.limiter.takeOpen(this.timers.now())) {
+      throw new HostError('RATE_LIMITED', 'One document a second.');
+    }
+    if (!documents.open(id))
+      throw new HostError('BAD_REQUEST', 'That is not one of your documents.');
+    return null;
   }
 
   // Block writes
@@ -324,7 +497,7 @@ export class PluginHost {
     if (this.options.readOnly()) {
       error = new HostError('READ_ONLY', 'This page can not be edited.');
     } else {
-      const current = this.options.block.read();
+      const current = this.block.read();
       const changed = Object.fromEntries(
         Object.entries(queued.patch).filter(
           ([key, value]) => current[key as keyof BlockPatch] !== value,
@@ -335,7 +508,7 @@ export class PluginHost {
         this.lastWrite = this.timers.now();
         try {
           // Only new data is an undo step: not a fallback, not a height.
-          this.options.block.write(changed, { history: changed.data !== undefined });
+          this.block.write(changed, { history: changed.data !== undefined });
         } catch {
           error = new HostError('BAD_REQUEST', 'The block could not be saved.');
         }
@@ -383,6 +556,36 @@ export class PluginHost {
     return null;
   }
 
+  private saveFile(params: Record<string, unknown>): null {
+    const { saveFile, manifest, blockType } = this.options;
+    if (!saveFile) throw new HostError('UNSUPPORTED', 'This does not work here.');
+    this.clicked();
+    const now = this.timers.now();
+    if (now - this.lastSave < SAVE_FILE_WINDOW_MS) {
+      throw new HostError('RATE_LIMITED', 'One file every 2 seconds.');
+    }
+    // After the click and the rate, so a flood never gets as far as reading the file.
+    const extension =
+      this.view === 'block'
+        ? undefined
+        : manifest.documents?.find((d) => d.type === blockType)?.extension;
+    const file = checkSaveFile(params, {
+      extension,
+      sniff: (head) => this.options.sniff?.(head) ?? '',
+      checkSvg: (svg) => this.options.checkSvg(svg, 'file'),
+    });
+    this.lastSave = now;
+    saveFile(file.name, file.bytes, file.type);
+    return null;
+  }
+
+  /** A shortcut the frame caught: only a name from the app's list, and only while the frame has focus. */
+  private shortcut(name: unknown): void {
+    if (!this.options.focused()) return;
+    const known = this.options.shortcuts?.().some((s) => s.name === name);
+    if (known) this.options.shortcut?.(name as string);
+  }
+
   private async pickDatabase(): Promise<{ databaseId: string; title: string } | null> {
     this.writable();
     if (!this.options.focused()) throw new HostError('PERMISSION_DENIED', 'Click the block first.');
@@ -402,7 +605,7 @@ export class PluginHost {
         throw new HostError('PERMISSION_DENIED', 'This database can not be read.');
       }
       this.writable();
-      const grants = parseGrants(this.options.block.read().grants);
+      const grants = parseGrants(this.grants());
       const grant = `db:${picked.databaseId}`;
       if (!grants.includes(grant)) {
         if (grants.length >= PLUGIN_LIMITS.grants) {
@@ -412,7 +615,7 @@ export class PluginHost {
         if (parseGrants(next).length === 0) {
           throw new HostError('BAD_REQUEST', 'This database can not be read.');
         }
-        this.options.block.write({ grants: next }, { history: false });
+        this.saveGrants(next);
       }
       return { databaseId: picked.databaseId, title: picked.title };
     } finally {
@@ -422,8 +625,19 @@ export class PluginHost {
 
   // Databases
 
+  private grants(): string {
+    return this.view === 'block'
+      ? this.block.read().grants
+      : (this.options.document?.grants() ?? '');
+  }
+
+  private saveGrants(grants: string): void {
+    if (this.view === 'block') this.block.write({ grants }, { history: false });
+    else this.options.document?.setGrants(grants);
+  }
+
   private granted(databaseId: string): boolean {
-    return parseGrants(this.options.block.read().grants).includes(`db:${databaseId}`);
+    return parseGrants(this.grants()).includes(`db:${databaseId}`);
   }
 
   private grantedId(params: Record<string, unknown>): string {
@@ -567,12 +781,24 @@ export class PluginHost {
 
   /** The block's `data` changed (undo, another device). The plugin's own write is not echoed back. */
   dataChanged(): void {
-    if (!this.started || this.disposed) return;
-    const { data } = this.options.block.read();
+    if (!this.started || this.disposed || this.view !== 'block') return;
+    const { data } = this.block.read();
     if (data === this.lastData) return;
     this.lastData = data;
     const payload = { data: data ? (JSON.parse(data) as unknown) : null };
     this.options.post({ type: 'event', event: 'data.changed', payload });
+  }
+
+  /** The document's records changed (another person or device). The plugin's own writes are not echoed back. */
+  documentChanged(): void {
+    if (!this.started || this.disposed) return;
+    this.session?.changed();
+  }
+
+  shortcutsChanged(): void {
+    if (!this.started || this.disposed) return;
+    const shortcuts = this.options.shortcuts?.() ?? [];
+    this.options.post({ type: 'event', event: 'shortcuts.changed', payload: { shortcuts } });
   }
 
   themeChanged(theme: PluginTheme): void {
@@ -584,6 +810,14 @@ export class PluginHost {
     if (!this.started || this.disposed) return;
     const payload = { readOnly: this.options.readOnly() };
     this.options.post({ type: 'event', event: 'readOnly.changed', payload });
+  }
+
+  /** Writes what is waiting now: the tab is being hidden or closed. */
+  saveNow(): void {
+    if (this.disposed) return;
+    this.timers.clear(this.writeTimer);
+    this.flush();
+    this.session?.flush();
   }
 
   /** The frame got focus: the picker may be asked for again. */
@@ -601,6 +835,7 @@ export class PluginHost {
     if (this.disposed) return;
     this.timers.clear(this.writeTimer);
     this.flush();
+    this.session?.dispose();
     this.disposed = true;
     this.abort.abort();
     for (const id of [...this.watches.keys()]) this.unwatch(id);

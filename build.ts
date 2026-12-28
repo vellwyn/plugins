@@ -2,27 +2,29 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bundle, MAX_BUNDLE_BYTES } from './tools/bundle';
+import { bundle, tooLarge } from './tools/bundle';
+import { folderName, pluginPath } from './tools/folders';
 import { readManifest } from './tools/manifest-problems';
 import { formatProblem } from './tools/problems';
 
-const name = process.argv[2];
-if (!name || !/^[a-z0-9-]+$/.test(name)) {
-  console.error('Usage: bun run build <folder>, for example: bun run build github');
+const name = folderName(process.argv[2]);
+if (!name) {
+  console.error('Usage: bun run build <name>, for example: bun run build github');
   process.exit(1);
 }
 
-const { problems } = await readManifest(import.meta.dirname, name);
-if (problems.length > 0) {
+const { manifest: parsed, problems } = await readManifest(import.meta.dirname, name);
+if (!parsed) {
   console.error(problems.map(formatProblem).join('\n'));
   process.exit(1);
 }
 
-const folder = join(import.meta.dirname, name);
+const folder = join(import.meta.dirname, pluginPath(name));
 const manifest = await readFile(join(folder, 'manifest.json'));
 const code = await bundle(folder);
-if (code.length > MAX_BUNDLE_BYTES) {
-  console.error(`The bundle is ${code.length} bytes. The app takes at most 1 MB.`);
+const large = tooLarge(code.length, parsed.apiVersion);
+if (large) {
+  console.error(large);
   process.exit(1);
 }
 

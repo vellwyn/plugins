@@ -1,7 +1,14 @@
-/** The bridge between the app and a plugin frame, version 1. No dependencies. */
-export const API_VERSION = 1;
+/** The bridge between the app and a plugin frame, version 2. No dependencies. */
+export const API_VERSION = 2;
 
-export const PERMISSIONS = ['database:pick', 'storage', 'network'] as const;
+export const PERMISSIONS = [
+  'database:pick',
+  'storage',
+  'network',
+  'documents',
+  'pages',
+  'files',
+] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export type ErrorCode =
@@ -11,7 +18,17 @@ export type ErrorCode =
   | 'RATE_LIMITED'
   | 'TIMEOUT'
   | 'BAD_REQUEST'
-  | 'UNSUPPORTED';
+  | 'UNSUPPORTED'
+  | 'NOT_SAVED';
+
+/** One of the plugin's own documents, as `documents.list` returns it. */
+export interface DocumentInfo {
+  id: string;
+  type: string;
+  title: string;
+  /** Milliseconds since 1970. */
+  updatedAt: number;
+}
 
 export const METHODS = [
   'block.setData',
@@ -28,6 +45,15 @@ export const METHODS = [
   'storage.set',
   'storage.delete',
   'net.fetch',
+  // Version 2
+  'document.update',
+  'document.setPreview',
+  'files.put',
+  'files.get',
+  'ui.saveFile',
+  'documents.list',
+  'documents.create',
+  'documents.open',
 ] as const;
 export type Method = (typeof METHODS)[number];
 
@@ -39,16 +65,40 @@ export interface PluginTheme {
   font: string;
 }
 
+/** Where the frame is: a block in a page, a plugin's document, or its page in the sidebar. */
+export type PluginView = 'block' | 'document' | 'page';
+
+/** A key combination of the app that wins over the plugin. The frame sends back only `name`. */
+export interface AppShortcut {
+  name: string;
+  meta: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  /** `KeyboardEvent.code`. */
+  code: string;
+}
+
+export interface RecordChanges {
+  set: Record<string, unknown>;
+  delete: string[];
+}
+
 export interface InitMessage {
   type: 'init';
   apiVersion: number;
   pluginId: string;
+  view: PluginView;
+  /** The block type, or the document type outside a block. */
   blockType: string;
   data: unknown;
   readOnly: boolean;
   theme: PluginTheme;
   locale: string;
   granted: Permission[];
+  /** A document's records when it opened. */
+  records?: Record<string, unknown>;
+  shortcuts?: AppShortcut[];
   /** The plugin's bundle. */
   code: string;
 }
@@ -58,7 +108,9 @@ export type HostEvent =
   | { type: 'event'; event: 'theme.changed'; payload: { theme: PluginTheme } }
   | { type: 'event'; event: 'readOnly.changed'; payload: { readOnly: boolean } }
   | { type: 'event'; event: 'database.changed'; payload: { databaseId: string } }
-  | { type: 'event'; event: 'database.revoked'; payload: { databaseId: string } };
+  | { type: 'event'; event: 'database.revoked'; payload: { databaseId: string } }
+  | { type: 'event'; event: 'document.changed'; payload: RecordChanges }
+  | { type: 'event'; event: 'shortcuts.changed'; payload: { shortcuts: AppShortcut[] } };
 
 export type ResponseMessage =
   | { type: 'response'; id: number; ok: true; result: unknown }
@@ -69,6 +121,7 @@ export type HostMessage = InitMessage | HostEvent | ResponseMessage;
 export type FrameMessage =
   | { type: 'ready' }
   | { type: 'stopped' }
+  | { type: 'shortcut'; name: string }
   | { type: 'request'; id: number; method: Method; params?: unknown };
 
 export interface DatabaseProperty {

@@ -113,8 +113,9 @@ const call = (name: string) => new RegExp(`(?:${GLOBAL}|${WINDOW})${name}\\s*\\(
 const create = (name: string) => new RegExp(`\\bnew\\s+(?:${WINDOW})?${name}\\b`, 'g');
 
 const NET = 'Use vellwyn.net.fetch, with the "network" permission and the host in "network".';
-const KEEP = 'Use vellwyn.storage (on this device) or vellwyn.block.setData (saved in the page).';
-const DIALOG = 'Draw the question in the block, or use vellwyn.ui.toast for a short message.';
+const KEEP =
+  'Use vellwyn.storage (on this device), or vellwyn.block.setData or vellwyn.document.update (saved in the page).';
+const DIALOG = 'Draw the question in your plugin, or use vellwyn.ui.toast for a short message.';
 const REMOTE =
   'Nothing loads from the network. Put it in the bundle, or fetch it with vellwyn.net.fetch and use a data: URL.';
 
@@ -203,6 +204,8 @@ const USES: { permission: Permission; object: string; members: string }[] = [
   { permission: 'network', object: 'net', members: 'fetch' },
   { permission: 'database:pick', object: 'ui', members: 'pickDatabase' },
   { permission: 'database:pick', object: 'database', members: 'query|watch|unwatch' },
+  { permission: 'documents', object: 'document', members: 'records|update|onChange|setPreview' },
+  { permission: 'files', object: 'files', members: 'put|get' },
 ];
 
 export function scan(
@@ -275,8 +278,21 @@ export function scan(
     }
   }
 
+  // Without a preview a document is an empty card in lists, and search finds nothing in it.
+  if (manifest?.documents && !files.some((f) => /\bsetPreview\b/.test(strip(f.source).code))) {
+    problems.push({
+      level: 'warning',
+      code: 'no-preview',
+      file: 'manifest.json',
+      field: 'documents',
+      message: 'The plugin has documents and never sets a preview.',
+      fix: 'Call vellwyn.document.setPreview({ text, svg }) when the content changes.',
+    });
+  }
+
   for (const permission of manifest?.permissions ?? []) {
-    if (used.has(permission)) continue;
+    // Menu pages need no call of their own.
+    if (used.has(permission) || permission === 'pages') continue;
     problems.push({
       level: 'warning',
       code: 'permission-unused',

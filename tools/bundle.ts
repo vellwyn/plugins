@@ -1,16 +1,12 @@
 /** The one bundling both `build` and `check` use. The published plugins are built exactly like this. */
-import { join } from 'node:path';
+import { maxBundleBytes } from '../sandbox/manifest';
+import { buildCode } from './build-code';
 
-export const MAX_BUNDLE_BYTES = 1024 * 1024;
-
-export async function bundle(folder: string): Promise<Uint8Array> {
-  const result = await Bun.build({
-    entrypoints: [join(folder, 'src/index.ts')],
-    target: 'browser',
-    format: 'iife',
-    minify: true,
-  });
-  const output = result.outputs[0];
-  if (!result.success || !output) throw new AggregateError(result.logs, 'bundling failed');
-  return new Uint8Array(await output.arrayBuffer());
+/** Why the app would refuse a bundle of this size, or null. */
+export function tooLarge(bytes: number, apiVersion: number): string | null {
+  const max = maxBundleBytes(apiVersion);
+  if (bytes <= max) return null;
+  return `The bundle is ${bytes} bytes; with "apiVersion" ${apiVersion} the app takes at most ${max} (${max / 1024 / 1024} MB).`;
 }
+
+export const bundle = buildCode;

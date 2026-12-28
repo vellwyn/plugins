@@ -1,5 +1,5 @@
-import { el, mount } from '../../sdk/ui';
-import type { Vellwyn } from '../../sdk/sdk';
+import { el, mount } from '../../../sdk/ui';
+import type { Vellwyn } from '../../../sdk/sdk';
 import {
   fallbackText,
   type Link,

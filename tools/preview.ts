@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { folderName, pluginPath } from './folders';
 import { startPreview } from './preview-server';
 import { findBrowser, type Step, shoot } from './preview-shot';
 
@@ -18,7 +19,7 @@ function fail(message: string): never {
 }
 
 const args = process.argv.slice(2);
-let folder: string | undefined;
+let given: string | undefined;
 let port = 0;
 let shot = false;
 let json = false;
@@ -54,12 +55,12 @@ while (args.length) {
     const at = given.indexOf('=');
     if (at < 1) fail('--type takes "<label>=<text>".');
     steps.push({ type: given.slice(0, at), text: given.slice(at + 1) });
-  } else if (!arg.startsWith('--') && !folder)
-    folder = arg.replace(/^\.\//, '').replace(/\/+$/, '');
+  } else if (!arg.startsWith('--') && !given) given = arg;
   else fail(`Unknown argument "${arg}".`);
 }
-if (!folder || !/^[a-z0-9-]+$/.test(folder)) fail('Give one plugin folder.');
-if (!existsSync(join(root, folder))) fail(`There is no folder "${folder}".`);
+const folder = folderName(given) ?? fail('Give one plugin folder.');
+const place = pluginPath(folder);
+if (!existsSync(join(root, place))) fail(`There is no folder "${place}".`);
 if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port is a number up to 65535.');
 if (!shot && (steps.length || json)) fail('--click, --type and --json need --shot.');
 
@@ -87,7 +88,7 @@ const preview = await startPreview({
 
 if (!shot) {
   console.log(
-    `${folder}: ${preview.url}\nThe page reloads when a file in ${folder}/ changes. Ctrl+C stops.`,
+    `${folder}: ${preview.url}\nThe page reloads when a file in ${place}/ changes. Ctrl+C stops.`,
   );
 } else {
   try {

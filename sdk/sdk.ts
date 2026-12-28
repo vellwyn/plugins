@@ -1,12 +1,14 @@
 import {
   API_VERSION,
   type DatabaseResult,
+  type DocumentInfo,
   type ErrorCode,
   type FetchResult,
   type HostMessage,
   type InitMessage,
   type Method,
   type PluginTheme,
+  type RecordChanges,
 } from './protocol';
 
 /** Fixed colors for fallback SVGs: each reads on a light and on a dark card. */
@@ -88,6 +90,7 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
   const vellwyn = Object.freeze({
     apiVersion: API_VERSION,
     pluginId: init.pluginId,
+    view: init.view,
     blockType: init.blockType,
     locale: init.locale,
     granted: Object.freeze([...init.granted]),
@@ -114,6 +117,8 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
       toast: (message: string) => call<void>('ui.toast', { message }),
       openUrl: (url: string) => call<void>('ui.openUrl', { url }),
       leaveFocus: () => call<void>('ui.leaveFocus'),
+      saveFile: (name: string, bytes: Uint8Array, type: string) =>
+        call<void>('ui.saveFile', { name, bytes, type }),
       pickDatabase: () => call<{ databaseId: string; title: string } | null>('ui.pickDatabase'),
     }),
     database: Object.freeze({
@@ -128,6 +133,23 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
       get: (key: string) => call<unknown>('storage.get', { key }),
       set: (key: string, value: unknown) => call<void>('storage.set', { key, value }),
       delete: (key: string) => call<void>('storage.delete', { key }),
+    }),
+    document: Object.freeze({
+      /** The records when the document opened; `onChange` tells what others changed since. */
+      records: init.records ?? {},
+      update: (changes: { set?: Record<string, unknown>; delete?: string[] }) =>
+        call<void>('document.update', changes),
+      onChange: on<RecordChanges>('document.changed'),
+      setPreview: (preview: Fallback) => call<void>('document.setPreview', preview),
+    }),
+    documents: Object.freeze({
+      list: () => call<DocumentInfo[]>('documents.list'),
+      create: (type: string, title: string) => call<string>('documents.create', { type, title }),
+      open: (id: string) => call<void>('documents.open', { id }),
+    }),
+    files: Object.freeze({
+      put: (bytes: Uint8Array, type: string) => call<string>('files.put', { bytes, type }),
+      get: (ref: string) => call<{ bytes: Uint8Array; type: string } | null>('files.get', { ref }),
     }),
     net: Object.freeze({
       fetch: (url: string, options?: { headers?: Record<string, string> }) =>

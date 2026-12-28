@@ -14,27 +14,49 @@ export function string(value: unknown, what: string): string {
   return value;
 }
 
-/** `true` for what `JSON.stringify` keeps unchanged. Structured clone also carries cycles, maps and dates. */
-function isJson(value: unknown, depth: number): boolean {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
-  if (typeof value === 'number') return Number.isFinite(value);
-  if (typeof value !== 'object' || depth > 30) return false;
-  if (Array.isArray(value)) return value.every((v) => isJson(v, depth + 1));
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  return Object.values(value).every((v) => v === undefined || isJson(v, depth + 1));
+const tooLarge = () => new HostError('TOO_LARGE', 'The value is too large.');
+const notJson = () => new HostError('BAD_REQUEST', 'The value must be JSON.');
+
+/**
+ * Refuses what `JSON.stringify` would change: structured clone also carries cycles, maps and dates. It counts as it
+ * walks and stops past `max` characters of JSON, since a clone keeps shared references: a few small objects that
+ * name each other many times would otherwise take forever to walk and to write out.
+ */
+function checkJson(value: unknown, max: number): void {
+  let left = max;
+  const take = (characters: number) => {
+    left -= characters;
+    if (left < 0) throw tooLarge();
+  };
+  const walk = (item: unknown, depth: number): void => {
+    take(1);
+    if (item === null || typeof item === 'boolean') return;
+    if (typeof item === 'string') {
+      take(item.length);
+      return;
+    }
+    if (typeof item === 'number' && Number.isFinite(item)) return;
+    if (typeof item !== 'object' || depth > 30) throw notJson();
+    if (Array.isArray(item)) {
+      // Before the loop: an array with holes can be billions long and hold nothing.
+      if (item.length > left) throw tooLarge();
+      for (let i = 0; i < item.length; i++) walk(item[i], depth + 1);
+      return;
+    }
+    const proto = Object.getPrototypeOf(item);
+    if (proto !== Object.prototype && proto !== null) throw notJson();
+    for (const [key, child] of Object.entries(item)) {
+      take(key.length);
+      if (child !== undefined) walk(child, depth + 1);
+    }
+  };
+  walk(value, 0);
 }
 
 export function toJson(value: unknown, maxBytes: number): string {
-  // A shallow size guard first: a huge value shouldn't be walked and stringified in full.
-  if (typeof value === 'string' && value.length > maxBytes) {
-    throw new HostError('TOO_LARGE', 'The value is too large.');
-  }
-  if (!isJson(value, 0)) throw new HostError('BAD_REQUEST', 'The value must be JSON.');
+  checkJson(value, maxBytes);
   const json = JSON.stringify(value);
-  if (new TextEncoder().encode(json).length > maxBytes) {
-    throw new HostError('TOO_LARGE', 'The value is too large.');
-  }
+  if (new TextEncoder().encode(json).length > maxBytes) throw tooLarge();
   return json;
 }
 

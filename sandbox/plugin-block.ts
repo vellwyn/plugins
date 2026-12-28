@@ -103,3 +103,19 @@ export function readPluginAttrs(attrs: unknown): PluginBlockAttrs {
     Object.entries(checks).map(([name, check]) => [name, check(raw[name])]),
   ) as unknown as PluginBlockAttrs;
 }
+
+/** Limits of a plugin document, a page a plugin draws. */
+export const DOCUMENT_LIMITS = {
+  recordBytes: 256 * 1024,
+  recordKeyLength: 200,
+  records: 10_000,
+  contentBytes: 4 * 1024 * 1024,
+  /** The Yjs doc with its history: writes stop here (a sync message may be 8 MB). */
+  stateBytes: 6 * 1024 * 1024,
+  /** From here the app suggests duplicating the page. */
+  stateWarnBytes: 5 * 1024 * 1024,
+  previewTextLength: 20_000,
+  previewSvgBytes: 100 * 1024,
+  fileBytes: 10 * 1024 * 1024,
+  saveFileBytes: 20 * 1024 * 1024,
+} as const;

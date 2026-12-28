@@ -1,5 +1,5 @@
-import type { Vellwyn } from '../../sdk/sdk';
-import { clip, el, escapeXml, mount } from '../../sdk/ui';
+import type { Vellwyn } from '../../../sdk/sdk';
+import { clip, el, escapeXml, mount } from '../../../sdk/ui';
 
 declare const vellwyn: Vellwyn;
 

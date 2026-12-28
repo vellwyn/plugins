@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isReservedId, MAX_HOSTS, manifestSchema, type PluginManifest } from '../sandbox/manifest';
 import { API_VERSION, PERMISSIONS } from '../sdk/protocol';
+import { pluginPath } from './folders';
 import type { Problem } from './problems';
 
 /** The plugins this repository ships. Only they may use an id that starts with `vellwyn.`. */
@@ -15,7 +16,7 @@ const RULES: Record<string, string> = {
   id: 'lowercase words joined by dots, at most 100 characters, such as example.hello',
   name: 'text of 1 to 60 characters',
   version: 'a version such as 1.0.0, at most 32 characters',
-  apiVersion: `the number ${API_VERSION}`,
+  apiVersion: `a whole number from 1 to ${API_VERSION}; documents and pages need ${API_VERSION}`,
   description: 'text of at most 200 characters',
   author: 'text of at most 100 characters',
   icon: 'an SVG as text that starts with <svg, at most 8 KB',
@@ -23,6 +24,20 @@ const RULES: Record<string, string> = {
   'permissions.*': `one of: ${PERMISSIONS.join(', ')}`,
   network: `a list of at most ${MAX_HOSTS} hosts`,
   'network.*': HOST_RULE,
+  documents: 'a list of 1 to 5 documents',
+  'documents.*': 'an object with type, name and, optionally, keywords and extension',
+  'documents.*.type': 'lowercase letters, digits and hyphens, 1 to 40 characters',
+  'documents.*.name': 'text of 1 to 60 characters',
+  'documents.*.keywords': 'a list of at most 20 words',
+  'documents.*.keywords.*': 'text of at most 40 characters',
+  'documents.*.extension':
+    'a file ending of lowercase letters and digits, not one a program or web page uses',
+  pages: 'a list of 1 to 3 pages',
+  'pages.*': 'an object with id, name and, optionally, icon and document',
+  'pages.*.id': 'lowercase letters, digits and hyphens, 1 to 40 characters',
+  'pages.*.name': 'text of 1 to 60 characters',
+  'pages.*.icon': 'an SVG as text that starts with <svg, at most 8 KB',
+  'pages.*.document': 'the type of one of the documents',
   blocks: 'a list of 1 to 20 blocks',
   'blocks.*': 'an object with type, name, defaultHeight and, optionally, keywords',
   'blocks.*.type': 'lowercase letters, digits and hyphens, 1 to 40 characters',
@@ -33,7 +48,11 @@ const RULES: Record<string, string> = {
 };
 
 const TOP_FIELDS = Object.keys(RULES).filter((k) => !k.includes('.'));
-const BLOCK_FIELDS = ['type', 'name', 'keywords', 'defaultHeight'];
+const ITEM_FIELDS: Record<string, string[]> = {
+  blocks: ['type', 'name', 'keywords', 'defaultHeight'],
+  documents: ['type', 'name', 'keywords', 'extension'],
+  pages: ['id', 'name', 'icon', 'document'],
+};
 
 function distance(a: string, b: string): number {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -94,7 +113,7 @@ export async function readManifest(
   root: string,
   folder: string,
 ): Promise<{ manifest?: PluginManifest; problems: Problem[] }> {
-  const file = `${folder}/manifest.json`;
+  const file = `${pluginPath(folder)}/manifest.json`;
   const problems: Problem[] = [];
   const add = (code: string, message: string, fix: string, field?: string, line?: number) => {
     problems.push({
@@ -133,7 +152,7 @@ export async function readManifest(
     const path = issue.path.map(String);
     const field = path.join('.');
     if (issue.code === 'unrecognized_keys') {
-      const known = path[0] === 'blocks' ? BLOCK_FIELDS : TOP_FIELDS;
+      const known = ITEM_FIELDS[path[0] ?? ''] ?? TOP_FIELDS;
       for (const name of issue.keys) {
         const near = closest(name, known);
         add(

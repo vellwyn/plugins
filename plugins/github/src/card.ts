@@ -1,5 +1,5 @@
 /** The GitHub card's logic, with no DOM. Everything from GitHub and from the cache is checked before it is used. */
-import type { Vellwyn } from '../../sdk/sdk';
+import type { Vellwyn } from '../../../sdk/sdk';
 
 export type Api = Pick<Vellwyn, 'net' | 'storage'>;
 

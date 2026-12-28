@@ -1,5 +1,5 @@
 /** What the chart shows, from a query's rows. No DOM here, so it is tested on its own. */
-import type { DatabaseProperty, DatabaseResult, DatabaseRow } from '../../sdk/protocol';
+import type { DatabaseProperty, DatabaseResult, DatabaseRow } from '../../../sdk/protocol';
 
 export type Kind = 'bar' | 'line' | 'donut' | 'number';
 export type Measure = 'count' | { sum: string } | { avg: string };

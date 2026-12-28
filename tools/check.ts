@@ -2,7 +2,8 @@
 import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bundle, MAX_BUNDLE_BYTES } from './bundle';
+import { bundle, tooLarge } from './bundle';
+import { folderName, pluginPath } from './folders';
 import { readManifest } from './manifest-problems';
 import { formatProblem, type Problem } from './problems';
 import { scan } from './scan';
@@ -11,15 +12,14 @@ const root = join(import.meta.dirname, '..');
 
 const args = process.argv.slice(2);
 const json = args.includes('--json');
-const folder = args
-  .find((a) => !a.startsWith('--'))
-  ?.replace(/^\.\//, '')
-  .replace(/\/+$/, '');
-if (!folder || !/^[a-z0-9-]+$/.test(folder)) {
+const folder = folderName(args.find((a) => !a.startsWith('--')));
+if (!folder) {
   console.error('Usage: bun run check <folder> [--json], for example: bun run check github');
   process.exit(1);
 }
 
+/** Where it sits, as the problems name it. */
+const place = pluginPath(folder);
 const problems: Problem[] = [];
 const add = (
   level: Problem['level'],
@@ -49,7 +49,7 @@ const run = (command: string[]) => {
 };
 
 const files = (pattern: string) =>
-  Array.from(new Bun.Glob(pattern).scanSync({ cwd: join(root, folder) }))
+  Array.from(new Bun.Glob(pattern).scanSync({ cwd: join(root, place) }))
     .filter((f) => !/(^|\/)(node_modules|dist)\//.test(f))
     .sort();
 
@@ -79,7 +79,7 @@ function types(): void {
       const [, file = '', row, code, message] = found;
       placed = true;
       current = undefined;
-      if (!file.startsWith(`${folder}/`)) continue;
+      if (!file.startsWith(`${place}/`)) continue;
       add('error', 'type-error', `${code}: ${message}`, 'Fix the type error.', file, Number(row));
       current = problems.at(-1);
     } else if (current && /^\s+\S/.test(line)) {
@@ -99,12 +99,12 @@ function tests(): void {
       'warning',
       'no-tests',
       'The plugin has no tests.',
-      `Add ${folder}/logic.test.ts for the code that needs no page.`,
-      folder,
+      `Add ${place}/logic.test.ts for the code that needs no page.`,
+      place,
     );
     return;
   }
-  const result = run([process.execPath, 'test', `./${folder}/`]);
+  const result = run([process.execPath, 'test', `./${place}/`]);
   if (result.ok) return;
   const lines = result.output
     .split('\n')
@@ -113,32 +113,27 @@ function tests(): void {
     'error',
     'tests-failed',
     (lines.length ? lines : result.output.trim().split('\n')).slice(0, 20).join('\n  '),
-    `Run \`bun test ./${folder}/\` for the full output.`,
-    folder,
+    `Run \`bun test ./${place}/\` for the full output.`,
+    place,
   );
 }
 
-async function size(): Promise<void> {
-  if (!existsSync(join(root, folder as string, 'src/index.ts'))) {
+async function size(apiVersion: number): Promise<void> {
+  if (!existsSync(join(root, place, 'src/index.ts'))) {
     add(
       'error',
       'no-entry',
       "The plugin's script starts at src/index.ts, which doesn't exist.",
       'Add it.',
-      `${folder}/src/index.ts`,
+      `${place}/src/index.ts`,
     );
     return;
   }
   try {
-    const code = await bundle(join(root, folder as string));
-    if (code.length > MAX_BUNDLE_BYTES) {
-      add(
-        'error',
-        'bundle-too-large',
-        `The bundle is ${code.length} bytes; the app takes at most ${MAX_BUNDLE_BYTES} (1 MB).`,
-        'Drop large libraries or data.',
-        folder,
-      );
+    const code = await bundle(join(root, place));
+    const large = tooLarge(code.length, apiVersion);
+    if (large) {
+      add('error', 'bundle-too-large', large, 'Drop large libraries or data.', place);
     }
   } catch (error) {
     const logs = error instanceof AggregateError ? error.errors : [error];
@@ -149,19 +144,19 @@ async function size(): Promise<void> {
         'build-failed',
         log.message ?? String(log),
         'Fix the import or the syntax.',
-        at ?? folder,
+        at ?? place,
         log.position?.line,
       );
     }
   }
 }
 
-const path = join(root, folder);
+const path = join(root, place);
 if (!existsSync(path) || !statSync(path).isDirectory()) {
   add(
     'error',
     'no-folder',
-    `There is no folder "${folder}".`,
+    `There is no folder "${place}".`,
     `Make it with \`bun run new ${folder}\`.`,
   );
 } else {
@@ -171,17 +166,18 @@ if (!existsSync(path) || !statSync(path).isDirectory()) {
     files('**/*.{ts,tsx,js,jsx,mjs}')
       .filter((f) => !isTest(f) && !f.endsWith('.d.ts'))
       .map(async (f) => ({
-        file: `${folder}/${f}`,
+        file: `${place}/${f}`,
         source: await readFile(join(path, f), 'utf8'),
       })),
   );
   for (const problem of scan(sources, manifest)) {
-    if (problem.file === 'manifest.json') problem.file = `${folder}/manifest.json`;
+    if (problem.file === 'manifest.json') problem.file = `${place}/manifest.json`;
     problems.push(problem);
   }
   types();
   tests();
-  await size();
+  // With mistakes in the manifest, the larger limit: the manifest's own error is enough.
+  await size(manifest?.apiVersion ?? 2);
 }
 
 const errors = problems.filter((p) => p.level === 'error').length;

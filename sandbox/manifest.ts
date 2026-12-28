@@ -10,6 +10,12 @@ import { API_VERSION, PERMISSIONS } from '../sdk/protocol';
 
 export const MAX_ICON_BYTES = 8 * 1024;
 
+export const MAX_BUNDLE_BYTES = 1024 * 1024;
+
+/** The one place that says how large a bundle may be: version 2 plugins may carry a large library. */
+export const maxBundleBytes = (apiVersion: number): number =>
+  apiVersion >= 2 ? 6 * MAX_BUNDLE_BYTES : MAX_BUNDLE_BYTES;
+
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /**
@@ -40,6 +46,41 @@ export const permissionsSchema = z
 
 export const hostSchema = z.string().refine(isAllowedHost, 'host not allowed');
 
+const iconSchema = z
+  .string()
+  .refine((s) => s.startsWith('<svg') && utf8Length(s) <= MAX_ICON_BYTES, 'icon');
+
+/** Endings of programs, scripts, documents with macros and web pages: a plugin can't have a saved file open as one of these. */
+const BLOCKED_EXTENSIONS = new Set(
+  (
+    'aab action air apk app appimage applescript appx bash bat bin cab chm cjs class cmd com command cpl ' +
+    'crx csh deb desktop dll dmg docm dotm dylib exe fish flatpak gadget hta htm html img inetloc inf ' +
+    'ipa iso jar jnlp js jse jsx kext ksh lnk mht mhtml mjs mobileconfig msc msi msix msp mst osx out ' +
+    'php pif pkg pl pptm prefpane ps1 psm1 py pyw rb reg rpm run scf scpt scr sh shtml slk snap so svg ' +
+    'svgz swf terminal tool ts url vb vbe vbs vsix webarchive webloc workflow ws wsf wsh xht xhtml xlam ' +
+    'xll xlsm xltm xml xpi xsl zsh'
+  ).split(' '),
+);
+
+const documentShape = {
+  type: z.string().max(PLUGIN_LIMITS.blockTypeLength).regex(PLUGIN_BLOCK_TYPE),
+  name: z.string().min(1).max(60),
+  keywords: z.array(z.string().max(40)).max(20).default([]),
+  extension: z
+    .string()
+    .regex(/^[a-z0-9]{1,20}$/)
+    .refine((s) => !BLOCKED_EXTENSIONS.has(s), 'extension not allowed')
+    .optional(),
+};
+
+const pageShape = {
+  id: z.string().max(PLUGIN_LIMITS.blockTypeLength).regex(PLUGIN_BLOCK_TYPE),
+  name: z.string().min(1).max(60),
+  icon: iconSchema.optional(),
+  /** The type of its shared document, one of `documents`. */
+  document: z.string().max(PLUGIN_LIMITS.blockTypeLength).optional(),
+};
+
 const manifestShape = {
   id: z.string().max(PLUGIN_LIMITS.pluginIdLength).regex(PLUGIN_ID),
   name: z.string().min(1).max(60),
@@ -47,10 +88,7 @@ const manifestShape = {
   apiVersion: z.number().int().min(1),
   description: z.string().max(200).default(''),
   author: z.string().max(100).default(''),
-  icon: z
-    .string()
-    .refine((s) => s.startsWith('<svg') && utf8Length(s) <= MAX_ICON_BYTES, 'icon')
-    .optional(),
+  icon: iconSchema.optional(),
   permissions: permissionsSchema.default([]),
   network: z.array(hostSchema).max(MAX_HOSTS).default([]),
 };
@@ -59,17 +97,51 @@ const hostsNeedPermission = (m: { network: string[]; permissions: string[] }) =>
   m.network.length === 0 || m.permissions.includes('network');
 const NEEDS_NETWORK = { message: 'network hosts need the network permission' };
 
+/** The rules of version 2: what a manifest offers, and the permission each part needs. */
+function checkParts(
+  m: {
+    apiVersion: number;
+    permissions: string[];
+    blocks?: unknown[] | undefined;
+    documents?: { type: string }[] | undefined;
+    pages?: { id: string; document?: string | undefined }[] | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
+  if (!m.blocks && !m.documents && !m.pages) refuse('needs blocks, documents or pages');
+  if ((m.documents || m.pages) && m.apiVersion < 2) refuse('documents and pages need apiVersion 2');
+  const types = m.documents?.map((d) => d.type) ?? [];
+  const ids = m.pages?.map((p) => p.id) ?? [];
+  if (new Set(types).size !== types.length) refuse('duplicate document type');
+  if (new Set(ids).size !== ids.length) refuse('duplicate page id');
+  if (m.pages?.some((p) => p.document !== undefined && !types.includes(p.document))) {
+    refuse('a page names a document the plugin does not have');
+  }
+  if (m.documents && !m.permissions.includes('documents')) refuse('documents need the permission');
+  if (m.pages && !m.permissions.includes('pages')) refuse('pages need the permission');
+}
+
 export const manifestSchema = z
   .strictObject({
     ...manifestShape,
-    blocks: z.array(z.strictObject(blockShape)).min(1).max(20),
+    blocks: z.array(z.strictObject(blockShape)).min(1).max(20).optional(),
+    documents: z.array(z.strictObject(documentShape)).min(1).max(5).optional(),
+    pages: z.array(z.strictObject(pageShape)).min(1).max(3).optional(),
   })
-  .refine(hostsNeedPermission, NEEDS_NETWORK);
+  .refine(hostsNeedPermission, NEEDS_NETWORK)
+  .superRefine(checkParts);
 
 /** The same rules for a signed directory entry, where unknown fields are ignored so a later format stays readable. */
 export const directoryManifestSchema = z
-  .object({ ...manifestShape, blocks: z.array(z.object(blockShape)).min(1).max(20) })
-  .refine(hostsNeedPermission, NEEDS_NETWORK);
+  .object({
+    ...manifestShape,
+    blocks: z.array(z.object(blockShape)).min(1).max(20).optional(),
+    documents: z.array(z.object(documentShape)).min(1).max(5).optional(),
+    pages: z.array(z.object(pageShape)).min(1).max(3).optional(),
+  })
+  .refine(hostsNeedPermission, NEEDS_NETWORK)
+  .superRefine(checkParts);
 
 export type PluginManifest = z.infer<typeof manifestSchema>;
 

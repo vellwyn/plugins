@@ -16,7 +16,16 @@ button,select{font:inherit;color:inherit;background:var(--card);border:1px solid
 #stage{padding:16px;background:var(--bg)}
 #block{width:708px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 #block.narrow{width:320px}
+#block.page{width:100%}
+#block.page.narrow{width:390px}
+#topbar{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:6px 12px;border-bottom:1px solid var(--line)}
+#topbar[hidden]{display:none}
 iframe{display:block;width:100%;border:0}
+#frames{display:flex}
+#frames iframe{flex:1;min-width:0}
+#frames iframe+iframe{border-left:1px solid var(--line)}
+/* biome-ignore lint/complexity/noImportantStyles: a `display` rule above must not show a hidden part again */
+[hidden]{display:none!important}
 pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;margin:0;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #fallback-picture{max-width:360px;display:block;margin-top:8px;background:var(--card)}
 ul{margin:0;padding-left:16px;max-height:260px;overflow:auto;overflow-wrap:anywhere}
@@ -31,22 +40,23 @@ ul{margin:0;padding-left:16px;max-height:260px;overflow:auto;overflow-wrap:anywh
 <label><input type="checkbox" id="dark"> Dark</label>
 <label><input type="checkbox" id="readonly"> Read-only</label>
 <label><input type="checkbox" id="narrow"> Narrow</label>
+<label id="second-field"><input type="checkbox" id="second"> Second window</label>
 <button type="button" id="undo">Undo</button>
 <button type="button" id="change-row">Change a row</button>
 <button type="button" id="reset">Reset data</button>
 </div>
 <div id="problems" role="alert"></div>
-<div id="stage" tabindex="-1"><div id="block"></div></div>
+<div id="stage" tabindex="-1"><div id="block"><div id="topbar" hidden><button type="button" id="crumb"></button><span class="muted">The top bar of the app</span></div><div id="frames"></div></div></div>
 <div role="status" id="toast"></div>
 <div id="opened"></div>
-<h2>Saved in the page</h2>
+<h2 id="data-title">Saved in the page</h2>
 <pre id="data"></pre>
 <h2>Saved on this device</h2>
 <pre id="stored"></pre>
-<p class="muted">Both are kept in this preview page's localStorage, per plugin, while the port stays the same.</p>
-<h2>Fallback (what people without the plugin see)</h2>
+<p class="muted">Both are kept by this preview page in your browser, per plugin, while the port stays the same.</p>
+<h2 id="fallback-title">Fallback (what people without the plugin see)</h2>
 <pre id="fallback-text"></pre>
-<img id="fallback-picture" alt="Drawing of the block" hidden>
+<img id="fallback-picture" alt="Drawing of the plugin" hidden>
 <h2>Log</h2>
 <ul id="log" aria-live="polite"></ul>
 <dialog id="picker" aria-label="Choose a database">
