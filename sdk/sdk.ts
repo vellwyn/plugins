@@ -45,7 +45,12 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
   let nextId = 0;
   const pending = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>();
   const listeners = new Map<string, Set<(payload: never) => void>>();
-  const state = { data: init.data, readOnly: init.readOnly, theme: init.theme as PluginTheme };
+  const state = {
+    data: init.data,
+    readOnly: init.readOnly,
+    bottomInset: init.bottomInset,
+    theme: init.theme as PluginTheme,
+  };
 
   const call = <T>(method: Method, params?: unknown): Promise<T> =>
     new Promise<T>((resolve, reject) => {
@@ -84,6 +89,7 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
     if (message.event === 'data.changed') state.data = message.payload.data;
     if (message.event === 'theme.changed') state.theme = message.payload.theme;
     if (message.event === 'readOnly.changed') state.readOnly = message.payload.readOnly;
+    if (message.event === 'bottomInset.changed') state.bottomInset = message.payload.bottomInset;
     for (const callback of listeners.get(message.event) ?? []) callback(message.payload as never);
   };
 
@@ -101,12 +107,16 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
     get readOnly() {
       return state.readOnly;
     },
+    get bottomInset() {
+      return state.bottomInset;
+    },
     get theme() {
       return state.theme;
     },
     onData: on<{ data: unknown }>('data.changed'),
     onTheme: on<{ theme: PluginTheme }>('theme.changed'),
     onReadOnly: on<{ readOnly: boolean }>('readOnly.changed'),
+    onBottomInset: on<{ bottomInset: number }>('bottomInset.changed'),
     block: Object.freeze({
       setData: (data: unknown, options?: { fallback?: Fallback }) =>
         call<void>('block.setData', { data, fallback: options?.fallback }),

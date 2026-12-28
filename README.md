@@ -116,7 +116,9 @@ keep opening.
 {
   "category": "writing",
   "about": "What it does, in a few sentences.\n- A line starting with a dash becomes a list item",
-  "images": [{ "light": "board-light.png", "dark": "board-dark.png", "alt": "A board with three habits" }],
+  "images": [
+    { "light": "board-light.png", "dark": "board-dark.png", "alt": "A board with three habits" }
+  ],
   "links": { "source": "https://github.com/vellwyn/plugins/tree/main/plugins/habits" },
   "notes": { "1.0.0": "First release." }
 }

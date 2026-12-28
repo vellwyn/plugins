@@ -91,6 +91,8 @@ const manifestShape = {
   icon: iconSchema.optional(),
   permissions: permissionsSchema.default([]),
   network: z.array(hostSchema).max(MAX_HOSTS).default([]),
+  /** Its documents and pages run down behind the app's pinned tabs, and it keeps its own controls clear of them. */
+  fullHeight: z.boolean().optional(),
 };
 
 const hostsNeedPermission = (m: { network: string[]; permissions: string[] }) =>
@@ -102,6 +104,7 @@ function checkParts(
   m: {
     apiVersion: number;
     permissions: string[];
+    fullHeight?: boolean | undefined;
     blocks?: unknown[] | undefined;
     documents?: { type: string }[] | undefined;
     pages?: { id: string; document?: string | undefined }[] | undefined;
@@ -111,6 +114,7 @@ function checkParts(
   const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
   if (!m.blocks && !m.documents && !m.pages) refuse('needs blocks, documents or pages');
   if ((m.documents || m.pages) && m.apiVersion < 2) refuse('documents and pages need apiVersion 2');
+  if (m.fullHeight && !m.documents && !m.pages) refuse('fullHeight needs documents or pages');
   const types = m.documents?.map((d) => d.type) ?? [];
   const ids = m.pages?.map((p) => p.id) ?? [];
   if (new Set(types).size !== types.length) refuse('duplicate document type');

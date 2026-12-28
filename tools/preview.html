@@ -14,7 +14,7 @@ h2{font-size:12px;color:var(--muted);margin:16px 0 4px}
 label{display:flex;gap:4px;align-items:center}
 button,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:3px 10px}
 #stage{padding:16px;background:var(--bg)}
-#block{width:708px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#block{position:relative;width:708px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 #block.narrow{width:320px}
 #block.page{width:100%}
 #block.page.narrow{width:390px}
@@ -24,6 +24,7 @@ iframe{display:block;width:100%;border:0}
 #frames{display:flex}
 #frames iframe{flex:1;min-width:0}
 #frames iframe+iframe{border-left:1px solid var(--line)}
+#pin-bar{position:absolute;left:0;bottom:0;height:32px;box-sizing:border-box;padding:0 12px;display:flex;align-items:center;background:var(--card);border:1px solid var(--line);border-width:1px 1px 0 0}
 /* biome-ignore lint/complexity/noImportantStyles: a `display` rule above must not show a hidden part again */
 [hidden]{display:none!important}
 pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;margin:0;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -41,12 +42,13 @@ ul{margin:0;padding-left:16px;max-height:260px;overflow:auto;overflow-wrap:anywh
 <label><input type="checkbox" id="readonly"> Read-only</label>
 <label><input type="checkbox" id="narrow"> Narrow</label>
 <label id="second-field"><input type="checkbox" id="second"> Second window</label>
+<label id="pins-field"><input type="checkbox" id="pins"> Pinned tabs</label>
 <button type="button" id="undo">Undo</button>
 <button type="button" id="change-row">Change a row</button>
 <button type="button" id="reset">Reset data</button>
 </div>
 <div id="problems" role="alert"></div>
-<div id="stage" tabindex="-1"><div id="block"><div id="topbar" hidden><button type="button" id="crumb"></button><span class="muted">The top bar of the app</span></div><div id="frames"></div></div></div>
+<div id="stage" tabindex="-1"><div id="block"><div id="topbar" hidden><button type="button" id="crumb"></button><span class="muted">The top bar of the app</span></div><div id="frames"></div><div id="pin-bar" class="muted" hidden>Pinned tabs of the app</div></div></div>
 <div role="status" id="toast"></div>
 <div id="opened"></div>
 <h2 id="data-title">Saved in the page</h2>

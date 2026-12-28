@@ -120,6 +120,9 @@ interface Window_ {
   waiting: Map<number, LogEntry>;
 }
 
+/** The height of the app's bar of pinned tabs, over the bottom of a page. */
+const PIN_BAR = 32;
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 async function start(): Promise<void> {
@@ -136,6 +139,7 @@ async function start(): Promise<void> {
   let readOnly = false;
   let changedAt = Date.now();
   let second = false;
+  let pins = false;
   const windows: Window_[] = [];
   const choices: Choice[] = [
     ...(manifest.blocks ?? []).map(
@@ -376,6 +380,9 @@ async function start(): Promise<void> {
     ($('undo') as HTMLButtonElement).disabled = history.length === 0;
   }
 
+  /** As in the app: a page ends above the pinned tabs, unless its plugin asks for the full height. */
+  const pageHeight = () => choice.height - (pins && !manifest.fullHeight ? PIN_BAR : 0);
+
   function mountFrame(): void {
     const page = choice.kind !== 'block';
     let loads = 0;
@@ -384,7 +391,7 @@ async function start(): Promise<void> {
     element.setAttribute('sandbox', 'allow-scripts');
     element.setAttribute('referrerpolicy', 'no-referrer');
     element.style.colorScheme = 'normal';
-    element.style.height = `${page ? choice.height : (read().height ?? choice.height)}px`;
+    element.style.height = `${page ? pageHeight() : (read().height ?? choice.height)}px`;
     const options: HostOptions = {
       manifest,
       blockType: choice.type,
@@ -404,6 +411,7 @@ async function start(): Promise<void> {
       },
       init: () => ({ theme: THEMES[mode], locale: navigator.language, code: PROBE + state.code }),
       readOnly: () => readOnly,
+      bottomInset: () => (pins ? PIN_BAR : 0),
       focused: () => document.activeElement === element,
       activated: () => navigator.userActivation.isActive,
       checkSvg: (svg, kind) => guardSvg(svg, document, kind).ok,
@@ -490,6 +498,8 @@ async function start(): Promise<void> {
     $('topbar').hidden = !page;
     $('crumb').textContent = choice.name;
     $('second-field').hidden = !page;
+    $('pins-field').hidden = !page;
+    $('pin-bar').hidden = !page || !pins;
     $('undo').hidden = page;
     $('change-row').hidden = !manifest.permissions?.includes('database:pick');
     mountFrame();
@@ -545,6 +555,7 @@ async function start(): Promise<void> {
     readOnly?: boolean;
     narrow?: boolean;
     second?: boolean;
+    pins?: boolean;
   }) => {
     if (next.mode !== undefined && next.mode !== mode) {
       mode = next.mode;
@@ -560,7 +571,17 @@ async function start(): Promise<void> {
       second = next.second;
       mount();
     }
+    if (next.pins !== undefined && next.pins !== pins) {
+      pins = next.pins;
+      const page = choice.kind !== 'block';
+      $('pin-bar').hidden = !page || !pins;
+      for (const w of windows) {
+        if (page) w.frame.style.height = `${pageHeight()}px`;
+        w.host.bottomInsetChanged();
+      }
+    }
     ($('second') as HTMLInputElement).checked = second;
+    ($('pins') as HTMLInputElement).checked = pins;
     ($('dark') as HTMLInputElement).checked = mode === 'dark';
     ($('readonly') as HTMLInputElement).checked = readOnly;
     ($('narrow') as HTMLInputElement).checked = $('block').classList.contains('narrow');
@@ -592,10 +613,12 @@ async function start(): Promise<void> {
           ? { readOnly: on }
           : id === 'second'
             ? { second: on }
-            : { narrow: on },
+            : id === 'pins'
+              ? { pins: on }
+              : { narrow: on },
     );
   };
-  for (const id of ['dark', 'readonly', 'narrow', 'second']) {
+  for (const id of ['dark', 'readonly', 'narrow', 'second', 'pins']) {
     $(id).addEventListener('change', checked(id));
   }
   $('reset').addEventListener('click', async () => {

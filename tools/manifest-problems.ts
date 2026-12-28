@@ -32,6 +32,7 @@ const RULES: Record<string, string> = {
   'documents.*.keywords.*': 'text of at most 40 characters',
   'documents.*.extension':
     'a file ending of lowercase letters and digits, not one a program or web page uses',
+  fullHeight: 'true or false; needs documents or pages',
   pages: 'a list of 1 to 3 pages',
   'pages.*': 'an object with id, name and, optionally, icon and document',
   'pages.*.id': 'lowercase letters, digits and hyphens, 1 to 40 characters',

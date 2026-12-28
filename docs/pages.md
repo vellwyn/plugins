@@ -29,6 +29,40 @@ The app gives your frame the whole page below its top bar, so `ui.resize` does n
 parent needs `html`, `body` and your root element at `height: 100%`. People who may only read
 the page get `vellwyn.readOnly`; listen to `onReadOnly`, because it can change while the page is open.
 
+## The bar of pinned tabs
+
+People can pin pages. Their tabs sit in a bar at the bottom left, over the page. There are two ways to deal with it:
+
+- **Do nothing.** While tabs are pinned the app ends your frame above the bar, so nothing of yours is covered. An empty
+  strip shows beside the tabs. This suits lists, forms and text.
+- **Use the full height.** Set `"fullHeight": true` in the manifest. Your frame then always reaches the bottom of the
+  page and runs behind the bar, and you move your own controls. This suits drawing tools, maps and boards.
+
+With `fullHeight`, `vellwyn.bottomInset` is the height of the bar in pixels, and 0 while nothing is pinned. It changes
+while the page is open. Lift what sits at the bottom, and give a scrolling page that much space at its end:
+
+```ts
+const root = document.documentElement;
+const lift = () => root.style.setProperty('--bottom-inset', `${vellwyn.bottomInset}px`);
+lift();
+vellwyn.onBottomInset(lift);
+```
+
+```css
+.toolbar {
+  position: fixed;
+  bottom: calc(12px + var(--bottom-inset, 0px));
+}
+.list {
+  padding-bottom: var(--bottom-inset, 0px);
+}
+```
+
+The frame hides what doesn't fit. A page that can grow long scrolls once you add
+`html, body { height: auto; overflow: visible; }`.
+
+"Pinned tabs" in `bun run preview` shows the bar. The setting counts for all documents and menu pages of the plugin.
+
 ## Split the data into records
 
 A document's content is a set of records: a key and any JSON value. Two people who change **different records** both

@@ -70,6 +70,8 @@ documents and menu pages also [docs/pages.md](docs/pages.md).
 - Read every record as unknown, so older data keeps opening.
 - Set a preview (text and a small SVG, under 100 KB) whenever content changes.
 - When `readOnly` is true, offer no editing. Load fonts before the first drawing.
+- Pinned tabs of the app sit over the bottom left of a page. By default the frame ends above them. A canvas or map sets
+  `"fullHeight": true` in the manifest and lifts its bottom controls by `vellwyn.bottomInset` (`onBottomInset`).
 - Images go through `files.put`; downloads through `ui.saveFile`, after a click.
 
 ## Design

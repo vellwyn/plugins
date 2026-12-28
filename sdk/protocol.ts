@@ -93,6 +93,8 @@ export interface InitMessage {
   blockType: string;
   data: unknown;
   readOnly: boolean;
+  /** Pixels the app covers at the bottom of the frame. Above 0 only with `fullHeight` in the manifest. */
+  bottomInset: number;
   theme: PluginTheme;
   locale: string;
   granted: Permission[];
@@ -107,6 +109,7 @@ export type HostEvent =
   | { type: 'event'; event: 'data.changed'; payload: { data: unknown } }
   | { type: 'event'; event: 'theme.changed'; payload: { theme: PluginTheme } }
   | { type: 'event'; event: 'readOnly.changed'; payload: { readOnly: boolean } }
+  | { type: 'event'; event: 'bottomInset.changed'; payload: { bottomInset: number } }
   | { type: 'event'; event: 'database.changed'; payload: { databaseId: string } }
   | { type: 'event'; event: 'database.revoked'; payload: { databaseId: string } }
   | { type: 'event'; event: 'document.changed'; payload: RecordChanges }
