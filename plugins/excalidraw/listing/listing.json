@@ -1,0 +1,69 @@
+{
+  "category": "writing",
+  "about": "Draw diagrams and sketches on a page with Excalidraw, the open source whiteboard with a hand-drawn look. This plugin uses Excalidraw and isn't made or endorsed by its team.\nTo start, choose New plugin page in the sidebar and then Excalidraw drawing.\n- Shapes, arrows, lines, freehand drawing, text and pictures\n- A Drawings item in the sidebar lists them all\n- Drawings are saved in your notes, work offline and sync like your other pages\n- Search finds the words in a drawing\n- Open an .excalidraw file, save the drawing as one, or export it as a PNG\nThe tools are in English. Libraries, live collaboration, share links, Mermaid import and a Chinese handwriting font are not included. Drawings with many thousands of shapes can be slow to edit.\nIn the Android app, plugins can't run yet; the page shows the last saved picture of the drawing.",
+  "images": [
+    {
+      "light": "drawing-light.png",
+      "dark": "drawing-dark.png",
+      "alt": "A flow diagram with four colored shapes, arrows and a handwritten note"
+    },
+    {
+      "light": "shape-light.png",
+      "dark": "shape-dark.png",
+      "alt": "A shape selected, with the panel for colors, lines and fonts"
+    }
+  ],
+  "links": {
+    "source": "https://github.com/vellwyn/plugins/tree/main/plugins/excalidraw",
+    "issues": "https://github.com/vellwyn/plugins/issues"
+  },
+  "notes": {
+    "1.0.0": "First release: Excalidraw drawings as pages."
+  },
+  "translations": {
+    "id": {
+      "description": "Gambar diagram dan sketsa bergaya tulisan tangan di sebuah halaman.",
+      "about": "Gambar diagram dan sketsa di halaman dengan Excalidraw, papan tulis sumber terbuka bergaya gambar tangan. Plugin ini memakai Excalidraw dan bukan buatan maupun didukung oleh timnya.\nUntuk memulai, pilih Halaman plugin baru di bilah samping, lalu Excalidraw drawing.\n- Bentuk, panah, garis, gambar bebas, teks, dan gambar\n- Item Drawings di bilah samping menampilkan semuanya\n- Gambar disimpan di catatan Anda, bisa dipakai luring, dan disinkronkan seperti halaman lain\n- Pencarian menemukan kata-kata di dalam gambar\n- Buka file .excalidraw, simpan gambar sebagai file itu, atau ekspor sebagai PNG\nAlatnya berbahasa Inggris. Pustaka, kolaborasi langsung, tautan berbagi, impor Mermaid, dan font tulisan tangan Mandarin tidak disertakan. Gambar dengan ribuan bentuk bisa lambat saat disunting.\nDi aplikasi Android, plugin belum bisa berjalan; halaman menampilkan gambar terakhir yang tersimpan.",
+      "alts": [
+        "Diagram alur dengan empat bentuk berwarna, panah, dan catatan tulisan tangan",
+        "Sebuah bentuk dipilih, dengan panel warna, garis, dan font"
+      ],
+      "notes": {
+        "1.0.0": "Rilis pertama: gambar Excalidraw sebagai halaman."
+      }
+    },
+    "ja": {
+      "description": "手描き風の図やスケッチをページに描けます。",
+      "about": "手描き風のオープンソースのホワイトボード Excalidraw で、ページに図やスケッチを描けます。このプラグインは Excalidraw を利用していますが、Excalidraw チームが作成または推奨するものではありません。\n始めるには、サイドバーで新しいプラグインのページを選び、Excalidraw drawing を選びます。\n- 図形、矢印、線、手描き、テキスト、画像\n- サイドバーの Drawings からすべての描画を一覧できます\n- 描いたものはノートに保存され、オフラインでも使え、ほかのページと同じように同期されます\n- 検索で図の中の言葉が見つかります\n- .excalidraw ファイルを開く、その形式で保存する、PNG に書き出すことができます\nツールの表示は英語です。ライブラリ、共同編集、共有リンク、Mermaid の読み込み、中国語の手書きフォントは含まれていません。図形が数千個ある図は編集が重くなることがあります。\nAndroid アプリではプラグインはまだ動かないため、ページには最後に保存された図の画像が表示されます。",
+      "alts": [
+        "色の付いた 4 つの図形、矢印、手書きのメモがあるフロー図",
+        "図形を選択し、色、線、フォントのパネルを表示した状態"
+      ],
+      "notes": {
+        "1.0.0": "最初のリリース：ページとして使える Excalidraw の図。"
+      }
+    },
+    "zh-Hans": {
+      "description": "在页面上绘制手绘风格的图表和草图。",
+      "about": "用开源的手绘风格白板 Excalidraw 在页面上绘制图表和草图。本插件使用 Excalidraw，并非由其团队制作或认可。\n开始使用：在侧边栏选择新建插件页面，然后选择 Excalidraw drawing。\n- 图形、箭头、线条、手绘、文字和图片\n- 侧边栏的 Drawings 项列出所有绘图\n- 绘图保存在你的笔记中，可离线使用，并像其他页面一样同步\n- 搜索可以找到绘图中的文字\n- 可打开 .excalidraw 文件，将绘图保存为该格式，或导出为 PNG\n工具界面为英文。不包含素材库、实时协作、分享链接、Mermaid 导入和中文手写字体。包含数千个图形的绘图编辑时可能较慢。\n在 Android 应用中，插件暂时无法运行；页面会显示最后保存的绘图图片。",
+      "alts": [
+        "包含四个彩色图形、箭头和手写备注的流程图",
+        "选中一个图形，显示颜色、线条和字体面板"
+      ],
+      "notes": {
+        "1.0.0": "首个版本：以页面形式使用的 Excalidraw 绘图。"
+      }
+    },
+    "zh-Hant": {
+      "description": "在頁面上繪製手繪風格的圖表與草圖。",
+      "about": "用開源的手繪風格白板 Excalidraw 在頁面上繪製圖表與草圖。本外掛使用 Excalidraw，並非由其團隊製作或認可。\n開始使用：在側邊欄選擇新增外掛頁面，然後選擇 Excalidraw drawing。\n- 圖形、箭頭、線條、手繪、文字和圖片\n- 側邊欄的 Drawings 項目列出所有繪圖\n- 繪圖儲存在你的筆記中，可離線使用，並像其他頁面一樣同步\n- 搜尋可以找到繪圖中的文字\n- 可開啟 .excalidraw 檔案，將繪圖儲存為該格式，或匯出為 PNG\n工具介面為英文。不包含素材庫、即時協作、分享連結、Mermaid 匯入和中文手寫字型。包含數千個圖形的繪圖編輯時可能較慢。\n在 Android 應用程式中，外掛暫時無法執行；頁面會顯示最後儲存的繪圖圖片。",
+      "alts": [
+        "包含四個彩色圖形、箭頭和手寫備註的流程圖",
+        "選取一個圖形，顯示顏色、線條和字型面板"
+      ],
+      "notes": {
+        "1.0.0": "首個版本：以頁面形式使用的 Excalidraw 繪圖。"
+      }
+    }
+  }
+}
