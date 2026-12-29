@@ -5,14 +5,14 @@ export const LICENSES = `This plugin contains the open source software and fonts
 
 The MIT License covers:
 
-@babel/runtime 7.29.14: Copyright (c) 2014-present Sebastian McKenzie and other contributors
+@babel/runtime 7.29.20: Copyright (c) 2014-present Sebastian McKenzie and other contributors
 @braintree/sanitize-url 6.0.2: Copyright (c) 2017 Braintree
 @excalidraw/excalidraw 0.18.1: Copyright (c) 2020 Excalidraw
 @excalidraw/laser-pointer 1.3.1: Copyright (c) 2023 Excalidraw
-@floating-ui/core 1.8.0: Copyright (c) 2021-present Floating UI contributors
-@floating-ui/dom 1.8.0: Copyright (c) 2021-present Floating UI contributors
-@floating-ui/react-dom 2.1.9: Copyright (c) 2021-present Floating UI contributors
-@floating-ui/utils 0.2.12: Copyright (c) 2021-present Floating UI contributors
+@floating-ui/core 1.8.1: Copyright (c) 2021-present Floating UI contributors
+@floating-ui/dom 1.8.1: Copyright (c) 2021-present Floating UI contributors
+@floating-ui/react-dom 2.1.10: Copyright (c) 2021-present Floating UI contributors
+@floating-ui/utils 0.2.13: Copyright (c) 2021-present Floating UI contributors
 @radix-ui/primitive 1.0.0: Copyright (c) 2022 WorkOS
 @radix-ui/primitive 1.1.1: Copyright (c) 2022 WorkOS
 @radix-ui/react-arrow 1.1.2: Copyright (c) 2022 WorkOS
@@ -70,7 +70,7 @@ points-on-curve 0.2.0: Copyright (c) 2020 Preet Shihn
 points-on-curve 1.0.1: Copyright (c) 2020 Preet Shihn
 points-on-path 0.2.1: Copyright (c) 2020 Preet
 react-dom 19.3.1: Copyright (c) Meta Platforms, Inc. and affiliates.
-react-remove-scroll-bar 2.3.8: Copyright (c) 2017 Anton Korzunov
+react-remove-scroll-bar 2.3.9: Copyright (c) 2025 Anton Korzunov <thekashey@gmail.com>
 react-remove-scroll 2.7.2: Copyright (c) 2017 Anton Korzunov
 react-style-singleton 2.2.3: Copyright (c) 2017 Anton Korzunov
 react 19.3.1: Copyright (c) Meta Platforms, Inc. and affiliates.
