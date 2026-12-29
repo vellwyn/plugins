@@ -4,7 +4,8 @@ A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app, or 
 files: `manifest.json` (what it is and what it asks for) and `bundle.js` (one script, at most 1 MB, or 6 MB with
 `apiVersion` 2) that runs in a sandboxed frame.
 
-**Plugins arrive in a later Vellwyn release. Until then you can make and preview one here, but not load it.**
+**Plugins work on Vellwyn Cloud, in the browser and in the desktop apps from version 0.17.0. Self-hosted servers get them in
+a later release.**
 
 **A plugin you load yourself runs only on your own device. To offer it to everyone, [send it as a pull
 request](#publish-your-plugin): we review it before it can go into the store.**
