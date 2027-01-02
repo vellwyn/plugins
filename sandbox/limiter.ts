@@ -13,6 +13,28 @@ export class PluginLimiter {
   private creates: number[] = [];
   private lastOpen = Number.NEGATIVE_INFINITY;
 
+  private stores: number[] = [];
+  private readonly settingsQueues = new WeakMap<object, unknown>();
+
+  /** Takes a slot to store settings: 60 a minute. Returns how long to wait for one, 0 when taken. */
+  takeSettingsStore(now: number): number {
+    this.stores = this.stores.filter((at) => now - at < 60_000);
+    const [oldest] = this.stores;
+    if (this.stores.length >= 60 && oldest !== undefined) return oldest + 60_000 - now;
+    this.stores.push(now);
+    return 0;
+  }
+
+  /** What all frames of the plugin share for one place to store settings. */
+  shared<T>(key: object, make: () => T): T {
+    let value = this.settingsQueues.get(key) as T | undefined;
+    if (value === undefined) {
+      value = make();
+      this.settingsQueues.set(key, value);
+    }
+    return value;
+  }
+
   /** Takes a `documents.create` slot: one every 2 seconds, 20 an hour. */
   takeCreate(now: number): boolean {
     this.creates = this.creates.filter((at) => now - at < 3_600_000);

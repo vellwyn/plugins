@@ -6,16 +6,30 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { folderName, pluginPath } from './folders';
+import type { PreviewAnswer } from './preview-page';
 import { startPreview } from './preview-server';
 import { findBrowser, type Step, shoot } from './preview-shot';
 
 const root = join(import.meta.dirname, '..');
 const USAGE = `Usage: bun run preview <folder> [--port <n>] [--database sample|empty] [--data '<json>' | @file]
-       [--block <type>] [--shot [--click "<name>"] [--type "<label>=<text>"] [--json]]`;
+       [--block <type>] [--size 320x200] [--answers <file>] [--deny-writes] [--shot [--click "<name>"] [--type "<label>=<text>"] [--json]]`;
 
 function fail(message: string): never {
   console.error(`${message}\n${USAGE}`);
   process.exit(1);
+}
+
+/** The answers the preview gives instead of the service: see "Trying keys and writes" in docs/reference.md. */
+async function readAnswers(file: string): Promise<PreviewAnswer[]> {
+  const list = await readFile(file, 'utf8')
+    .then((text) => JSON.parse(text) as unknown)
+    .catch(() => fail(`Can't read ${file} as JSON.`));
+  const fits = (a: unknown) =>
+    typeof a === 'object' && a !== null && typeof (a as PreviewAnswer).url === 'string';
+  if (!Array.isArray(list) || !list.every(fits)) {
+    fail('--answers is a list of objects, each with a "url".');
+  }
+  return list as PreviewAnswer[];
 }
 
 const args = process.argv.slice(2);
@@ -26,6 +40,9 @@ let json = false;
 let data: string | null = null;
 let database: 'sample' | 'empty' | null = null;
 let block: string | null = null;
+let answers: PreviewAnswer[] = [];
+let denyWrites = false;
+let size: { width: number; height: number } | null = null;
 const steps: Step[] = [];
 
 while (args.length) {
@@ -35,7 +52,16 @@ while (args.length) {
   else if (arg === '--json') json = true;
   else if (arg === '--port') port = Number(value());
   else if (arg === '--block') block = value();
-  else if (arg === '--database') {
+  else if (arg === '--deny-writes') denyWrites = true;
+  else if (arg === '--answers') answers = await readAnswers(value());
+  else if (arg === '--size') {
+    const found = /^(\d+)x(\d+)$/.exec(value());
+    const [width, height] = [Number(found?.[1]), Number(found?.[2])];
+    if (!(width >= 40 && width <= 2000 && height >= 40 && height <= 2000)) {
+      fail('--size is a width and a height from 40 to 2000, such as 320x200.');
+    }
+    size = { width, height };
+  } else if (arg === '--database') {
     const choice = value();
     if (choice !== 'sample' && choice !== 'empty') fail('--database is "sample" or "empty".');
     database = choice;
@@ -80,6 +106,9 @@ const preview = await startPreview({
   data,
   database,
   block,
+  size,
+  answers,
+  denyWrites,
   watch: !shot,
 }).catch((error: Error) => {
   console.error(error.message);

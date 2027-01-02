@@ -66,8 +66,8 @@ import { createSdk } from '../../sdk/sdk';
       },
       true,
     );
-    // Esc leaves a block only: in a full page the plugin needs it.
-    if (message.view === 'block') {
+    // Esc leaves a block or a canvas component: in a full page the plugin needs it.
+    if (message.view === 'block' || message.view === 'canvas') {
       addEventListener('keydown', (event: Event) => {
         const key = event as KeyboardEvent;
         if (composing(key)) return;

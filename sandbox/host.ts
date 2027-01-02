@@ -13,7 +13,15 @@ import { DocumentSession, type HostDocument } from './document-host';
 import { HostError } from './errors';
 import { PluginLimiter } from './limiter';
 import type { PluginManifest } from './manifest';
-import { checkFetchHeaders, checkFetchUrl, FETCH_TIMEOUT_MS, pluginFetch } from './net';
+import {
+  checkFetchBody,
+  checkFetchHeaders,
+  checkFetchMethod,
+  checkFetchUrl,
+  FETCH_TIMEOUT_MS,
+  pluginFetch,
+  type SecretHeader,
+} from './net';
 import {
   API_VERSION,
   type AppShortcut,
@@ -25,11 +33,16 @@ import {
   type Permission,
   type PluginTheme,
   type PluginView,
+  type SettingsScope,
 } from '../sdk/protocol';
 import { checkSaveFile } from './save-file';
+import { isStorableValue, SETTINGS_KEY, SETTINGS_LIMITS } from './settings';
+import { type HostSettings, SettingsQueue } from './settings-queue';
 import { cleanDatabase, record, string, toJson } from './values';
 
 export const WRITE_WINDOW_MS = 250;
+/** A canvas component nobody is using here: every open device runs it, so its writes are merged harder. */
+export const IDLE_WRITE_WINDOW_MS = 5000;
 export const WATCH_WINDOW_MS = 500;
 export const TOAST_WINDOW_MS = 2000;
 export const OPEN_URL_WINDOW_MS = 1000;
@@ -89,6 +102,17 @@ export interface Timers {
   clear(handle: unknown): void;
 }
 
+export type SecretStatus = 'set' | 'not-set' | 'unavailable';
+
+/** The keys a person gave the app (the app keeps them). The host asks about them and never holds one. */
+export interface HostSecrets {
+  status(id: string): Promise<SecretStatus>;
+  /** Shows the app's dialog. */
+  request(id: string, signal: AbortSignal): Promise<'saved' | 'cancelled'>;
+  /** The header for a request to `url`, or `SECRET_NEEDED`. Called by `net.ts` only. */
+  apply(id: string, url: URL): Promise<SecretHeader>;
+}
+
 export interface HostOptions {
   manifest: PluginManifest;
   /** Default `'block'`. */
@@ -100,12 +124,17 @@ export interface HostOptions {
   post(message: HostMessage): void;
   /** What `init` needs from the app at the moment the frame is ready. */
   init(): { theme: PluginTheme; locale: string; code: string };
-  /** A block view only. */
+  /** A block or canvas view only. */
   block?: {
-    /** The current, already checked attributes (`readPluginAttrs`). */
+    /** The current, already checked attributes (`readPluginAttrs`). Empty ones for a deleted element. */
     read(): PluginBlockAttrs;
-    /** One transaction. `history: false` keeps it out of undo. */
+    /**
+     * One transaction. `history: false` keeps it out of undo. Does nothing when the element is gone. A `HostError`
+     * (say `TOO_LARGE`) reaches the plugin with its code. A canvas view gets data and the rest in separate calls.
+     */
     write(patch: BlockPatch, options: { history: boolean }): void;
+    /** A canvas view: ends the undo step that writes are merging into. */
+    stopCapturing?(): void;
   };
   /** A document view, or a menu page with a shared document. */
   document?: HostDocument;
@@ -136,6 +165,14 @@ export interface HostOptions {
   stopped?(): void;
   databases: HostDatabases;
   storage: HostStorage;
+  /** Without it (a public page) `settings.*` is `UNSUPPORTED`. */
+  settings?: HostSettings;
+  /** Without it (keys don't work here) `secrets.status` is `unavailable` and `secrets.request` `UNSUPPORTED`. */
+  secrets?: HostSecrets;
+  /** The person clicked the cover (§4.5). A canvas component is used while one uses it. */
+  used?(): boolean;
+  /** The person switched off "Can send and change data" for this plugin. */
+  writesOff?(): boolean;
   limiter?: PluginLimiter;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   timers?: Timers;
@@ -156,6 +193,8 @@ const PERMISSION_OF: Partial<Record<Method, Permission>> = {
   'storage.set': 'storage',
   'storage.delete': 'storage',
   'net.fetch': 'network',
+  'secrets.status': 'secrets',
+  'secrets.request': 'secrets',
   'files.put': 'files',
   'files.get': 'files',
   'document.update': 'documents',
@@ -176,6 +215,43 @@ const VERSION_2 = new Set<Method>([
   'documents.create',
   'documents.open',
 ]);
+
+/** Refused below version 4. */
+const VERSION_4 = new Set<Method>([
+  'settings.get',
+  'settings.set',
+  'settings.canSet',
+  'secrets.status',
+  'secrets.request',
+]);
+
+const SCOPES = ['personal', 'workspace'] as const;
+
+function settingsScope(params: unknown): SettingsScope {
+  const { scope } = record(params);
+  if (scope !== 'personal' && scope !== 'workspace') {
+    throw new HostError('BAD_REQUEST', "The scope must be 'personal' or 'workspace'.");
+  }
+  return scope;
+}
+
+/** The same text for equal values, whatever order a server gives the keys in. */
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+}
+
+/** What may go to a frame: a server or another device can have written anything. */
+function cleanSettings(values: ReadonlyMap<string, unknown>): Map<string, unknown> {
+  return new Map(
+    [...values].filter(([key, value]) => SETTINGS_KEY.test(key) && isStorableValue(value)),
+  );
+}
+
+/** A canvas component has no documents of its own, whatever its plugin declares. */
+const NOT_ON_CANVAS = new Set<Method>(['documents.list', 'documents.create', 'documents.open']);
 
 /** Which views a method belongs to: everything not listed works in all of them. */
 const NEEDS_BLOCK = new Set<Method>(['block.setData', 'block.setFallback', 'ui.resize']);
@@ -216,18 +292,30 @@ export class PluginHost {
   private queued: { patch: BlockPatch; done: ((error?: HostError) => void)[] } | null = null;
   private writeTimer: unknown = null;
   private lastData: string | null = null;
+  /** The data being written right now: `dataChanged` may be called from inside the write. */
+  private writing: string | null = null;
+  /** Canvas only, set by the app alone: nothing a plugin says changes it. */
+  private inUse = false;
   private lastInset = 0;
   private lastSave = Number.NEGATIVE_INFINITY;
   private readonly view: PluginView;
   private readonly session: DocumentSession | null;
+  private readonly settingsQueue: SettingsQueue | null;
+  /** The values the frame last saw or wrote, so `onChange` stays quiet when nothing differs. */
+  private readonly seen: Partial<Record<SettingsScope, Map<string, unknown>>> = {};
+  private unwatchSettings: (() => void) | null = null;
 
   constructor(options: HostOptions) {
     this.options = options;
     this.timers = options.timers ?? defaultTimers;
     this.limiter = options.limiter ?? new PluginLimiter();
     this.view = options.view ?? 'block';
+    const { settings } = options;
+    this.settingsQueue = settings
+      ? this.limiter.shared(settings, () => new SettingsQueue(settings, this.timers, this.limiter))
+      : null;
     this.session =
-      this.view !== 'block' && options.document && options.manifest.apiVersion >= 2
+      !this.inElement && options.document && options.manifest.apiVersion >= 2
         ? new DocumentSession({
             document: options.document,
             version: options.manifest.version,
@@ -241,8 +329,13 @@ export class PluginHost {
         : null;
   }
 
+  /** The frame belongs to one element that holds its data: a block in a page or a component on a canvas. */
+  private get inElement(): boolean {
+    return this.view === 'block' || this.view === 'canvas';
+  }
+
   private get block(): NonNullable<HostOptions['block']> {
-    if (this.view !== 'block' || !this.options.block) {
+    if (!this.inElement || !this.options.block) {
       throw new HostError('UNSUPPORTED', 'Only a block can do this.');
     }
     return this.options.block;
@@ -274,7 +367,7 @@ export class PluginHost {
     this.started = true;
     const { manifest, blockType } = this.options;
     const { theme, locale, code } = this.options.init();
-    const data = this.view === 'block' ? this.block.read().data : '';
+    const data = this.inElement ? this.block.read().data : '';
     this.lastData = data;
     const records = this.session?.open();
     const shortcuts = this.options.shortcuts?.();
@@ -285,7 +378,7 @@ export class PluginHost {
       pluginId: manifest.id,
       view: this.view,
       blockType,
-      data: data ? JSON.parse(data) : null,
+      data: parseData(data),
       ...(records ? { records } : {}),
       ...(shortcuts ? { shortcuts } : {}),
       readOnly: this.options.readOnly(),
@@ -295,6 +388,94 @@ export class PluginHost {
       granted: [...manifest.permissions],
       code,
     });
+    this.watchSettings();
+  }
+
+  // Settings (§4.2)
+
+  private declares(scope: SettingsScope): boolean {
+    const { manifest } = this.options;
+    return manifest.apiVersion >= 4 && manifest.permissions.includes(`settings:${scope}`);
+  }
+
+  private watchSettings(): void {
+    const { settings } = this.options;
+    const scopes = SCOPES.filter((scope) => this.declares(scope));
+    if (!settings || scopes.length === 0) return;
+    for (const scope of scopes) {
+      void this.loadSettings(scope).then(
+        (values) => {
+          this.seen[scope] ??= values;
+        },
+        () => {},
+      );
+    }
+    const changed = (scope: SettingsScope) => void this.settingsChanged(scope);
+    const stops = [settings.watch(changed), this.settingsQueue?.onRefused(changed)];
+    this.unwatchSettings = () => {
+      for (const stop of stops) stop?.();
+    };
+  }
+
+  private async loadSettings(scope: SettingsScope): Promise<Map<string, unknown>> {
+    if (!this.options.settings) throw new HostError('UNSUPPORTED', 'This does not work here.');
+    return cleanSettings(await this.options.settings.get(scope));
+  }
+
+  private async settingsChanged(scope: SettingsScope): Promise<void> {
+    if (!this.declares(scope)) return;
+    const values = await this.loadSettings(scope).catch(() => null);
+    if (!values || this.disposed) return;
+    for (const [key, value] of this.settingsQueue?.pending(scope) ?? []) {
+      if (value === null) values.delete(key);
+      else values.set(key, value);
+    }
+    const next = Object.fromEntries(values);
+    const seen = this.seen[scope];
+    if (seen && canonical(Object.fromEntries(seen)) === canonical(next)) return;
+    this.seen[scope] = values;
+    this.options.post({
+      type: 'event',
+      event: 'settings.changed',
+      payload: { scope, values: next },
+    });
+  }
+
+  private async getSettings(scope: SettingsScope): Promise<Record<string, unknown>> {
+    const values = await this.loadSettings(scope);
+    this.seen[scope] = values;
+    return Object.fromEntries(values);
+  }
+
+  private canSetSettings(scope: SettingsScope): boolean {
+    const { settings } = this.options;
+    return Boolean(
+      settings && this.declares(scope) && settings.mayWrite(scope) && settings.ready(scope),
+    );
+  }
+
+  private setSettings(scope: SettingsScope, params: Record<string, unknown>): Promise<null> {
+    const { settings } = this.options;
+    const queue = this.settingsQueue;
+    if (!settings || !queue) throw new HostError('UNSUPPORTED', 'This does not work here.');
+    const key = string(params.key, 'key');
+    if (!SETTINGS_KEY.test(key)) {
+      throw new HostError('BAD_REQUEST', 'A key is 1 to 64 letters, digits, dots, - or _.');
+    }
+    const value: unknown =
+      params.value === null ? null : JSON.parse(toJson(params.value, SETTINGS_LIMITS.bytes));
+    if (!isStorableValue(value)) throw new HostError('BAD_REQUEST', 'The value must be JSON.');
+    if (!settings.mayWrite(scope)) {
+      throw new HostError('READ_ONLY', 'These settings can not be changed here.');
+    }
+    if (scope === 'workspace' && !this.wasUsed()) {
+      throw new HostError('NEEDS_USE', 'The person has to click the plugin first.');
+    }
+    // Before the store, so a notice about this write finds nothing new.
+    const seen = this.seen[scope];
+    if (value === null) seen?.delete(key);
+    else seen?.set(key, value);
+    return queue.set(scope, key, value).then(() => null);
   }
 
   private async respond(id: number, method: unknown, params: unknown): Promise<void> {
@@ -327,13 +508,20 @@ export class PluginHost {
       throw new HostError('UNSUPPORTED', 'This needs apiVersion 2.');
     }
     if (
-      (NEEDS_BLOCK.has(name) && this.view !== 'block') ||
+      (NOT_ON_CANVAS.has(name) && this.view === 'canvas') ||
+      (NEEDS_BLOCK.has(name) && !this.inElement) ||
       (NEEDS_DOCUMENT.has(name) && !this.session) ||
-      (NEEDS_GRANTS.has(name) && this.view !== 'block' && !this.session)
+      (NEEDS_GRANTS.has(name) && !this.inElement && !this.session)
     ) {
       throw new HostError('UNSUPPORTED', 'This does not work here.');
     }
-    const permission = PERMISSION_OF[name];
+    if (VERSION_4.has(name) && this.options.manifest.apiVersion < 4) {
+      throw new HostError('UNSUPPORTED', 'This needs apiVersion 4.');
+    }
+    const scope = name.startsWith('settings.') ? settingsScope(params) : null;
+    // `canSet` answers `false` without the permission instead of failing.
+    const permission =
+      scope && name !== 'settings.canSet' ? (`settings:${scope}` as const) : PERMISSION_OF[name];
     if (permission && !this.options.manifest.permissions.includes(permission)) {
       throw new HostError('PERMISSION_DENIED', `The plugin does not declare ${permission}.`);
     }
@@ -349,7 +537,8 @@ export class PluginHost {
       case 'ui.openUrl':
         return this.openUrl(record(params));
       case 'ui.leaveFocus':
-        this.options.leaveFocus();
+        // A component that isn't in use must not end the person's typing elsewhere on the board.
+        if (this.view !== 'canvas' || this.inUse) this.options.leaveFocus();
         return null;
       case 'ui.pickDatabase':
         return this.pickDatabase();
@@ -384,6 +573,16 @@ export class PluginHost {
         return this.createDocument(record(params));
       case 'documents.open':
         return this.openDocument(record(params));
+      case 'secrets.status':
+        return this.secretStatus(record(params));
+      case 'secrets.request':
+        return this.requestSecret(record(params));
+      case 'settings.get':
+        return this.getSettings(scope as SettingsScope);
+      case 'settings.set':
+        return this.setSettings(scope as SettingsScope, record(params));
+      case 'settings.canSet':
+        return this.canSetSettings(scope as SettingsScope);
     }
   }
 
@@ -394,9 +593,30 @@ export class PluginHost {
     return this.options.documents;
   }
 
+  /** The person clicked into the plugin (§4.5). Focus doesn't count: a frame can take it by itself. */
+  private wasUsed(): boolean {
+    return this.view === 'canvas' ? this.inUse : this.options.used?.() === true;
+  }
+
+  /** Throws when a request that writes may not go out now. */
+  private checkWrite(): void {
+    if (this.options.readOnly()) throw new HostError('READ_ONLY', 'This page can not be edited.');
+    if (!this.wasUsed()) {
+      throw new HostError('NEEDS_USE', 'The person has to click the plugin first.');
+    }
+    if (this.options.writesOff?.()) {
+      throw new HostError('WRITES_OFF', 'Sending and changing data is switched off.');
+    }
+  }
+
+  /** A canvas component gets the things that need a person only while one uses it. */
+  private idle(): boolean {
+    return this.view === 'canvas' && !this.inUse;
+  }
+
   /** Focus alone isn't enough: a full page has it nearly all the time. */
   private clicked(): void {
-    if (!this.options.focused() || !this.options.activated?.()) {
+    if (this.idle() || !this.options.focused() || !this.options.activated?.()) {
       throw new HostError('PERMISSION_DENIED', 'Click the plugin first.');
     }
   }
@@ -467,6 +687,8 @@ export class PluginHost {
   }
 
   private resize(params: Record<string, unknown>): null {
+    // The person sets a component's size; the makers' `mount` helper still calls this on every redraw.
+    if (this.view === 'canvas') return null;
     const value = params.height;
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       throw new HostError('BAD_REQUEST', 'height must be a number.');
@@ -486,7 +708,8 @@ export class PluginHost {
       Object.assign(this.queued.patch, patch);
       this.queued.done.push((error) => (error ? reject(error) : resolve(null)));
       if (this.writeTimer !== null) return;
-      const wait = this.lastWrite + WRITE_WINDOW_MS - this.timers.now();
+      const gap = this.idle() ? IDLE_WRITE_WINDOW_MS : WRITE_WINDOW_MS;
+      const wait = this.lastWrite + gap - this.timers.now();
       if (wait <= 0) this.flush();
       else this.writeTimer = this.timers.set(() => this.flush(), wait);
     });
@@ -502,24 +725,41 @@ export class PluginHost {
     if (this.options.readOnly()) {
       error = new HostError('READ_ONLY', 'This page can not be edited.');
     } else {
-      const current = this.block.read();
-      const changed = Object.fromEntries(
-        Object.entries(queued.patch).filter(
-          ([key, value]) => current[key as keyof BlockPatch] !== value,
-        ),
-      ) as BlockPatch;
-      if (queued.patch.data !== undefined) this.lastData = queued.patch.data;
-      if (Object.keys(changed).length > 0) {
-        this.lastWrite = this.timers.now();
-        try {
-          // Only new data is an undo step: not a fallback, not a height.
-          this.block.write(changed, { history: changed.data !== undefined });
-        } catch {
-          error = new HostError('BAD_REQUEST', 'The block could not be saved.');
-        }
+      try {
+        this.write(queued.patch);
+      } catch (thrown) {
+        error =
+          thrown instanceof HostError
+            ? thrown
+            : new HostError('BAD_REQUEST', 'The block could not be saved.');
       }
     }
     for (const done of queued.done) done(error);
+  }
+
+  /** Writes what differs from the element. A component's data goes apart: only it can be an undo step. */
+  private write(patch: BlockPatch): void {
+    const current = this.block.read();
+    const changed = Object.fromEntries(
+      Object.entries(patch).filter(([key, value]) => current[key as keyof BlockPatch] !== value),
+    ) as BlockPatch;
+    const { data, ...rest } = changed;
+    const parts: BlockPatch[] =
+      this.view === 'canvas' ? [...(data === undefined ? [] : [{ data }]), rest] : [changed];
+    for (const part of parts) {
+      if (Object.keys(part).length === 0) continue;
+      this.lastWrite = this.timers.now();
+      this.writing = part.data ?? null;
+      try {
+        // Only new data is an undo step: not a fallback, not a height, nothing while nobody uses a component.
+        this.block.write(part, { history: part.data !== undefined && !this.idle() });
+      } finally {
+        this.writing = null;
+      }
+      if (part.data !== undefined) this.lastData = part.data;
+    }
+    // Unchanged data is already in the element.
+    if (patch.data !== undefined && data === undefined) this.lastData = patch.data;
   }
 
   // UI
@@ -549,7 +789,7 @@ export class PluginHost {
     }
     if (url.href.length > 2048) throw new HostError('TOO_LARGE', 'The address is too long.');
     // The desktop and Android openers need no click, so without these a plugin could send data out on its own.
-    if (!this.options.focused()) {
+    if (this.idle() || !this.options.focused()) {
       throw new HostError('PERMISSION_DENIED', 'Click the block first.');
     }
     const now = this.timers.now();
@@ -570,10 +810,9 @@ export class PluginHost {
       throw new HostError('RATE_LIMITED', 'One file every 2 seconds.');
     }
     // After the click and the rate, so a flood never gets as far as reading the file.
-    const extension =
-      this.view === 'block'
-        ? undefined
-        : manifest.documents?.find((d) => d.type === blockType)?.extension;
+    const extension = this.inElement
+      ? undefined
+      : manifest.documents?.find((d) => d.type === blockType)?.extension;
     const file = checkSaveFile(params, {
       extension,
       sniff: (head) => this.options.sniff?.(head) ?? '',
@@ -593,12 +832,10 @@ export class PluginHost {
 
   private async pickDatabase(): Promise<{ databaseId: string; title: string } | null> {
     this.writable();
-    if (!this.options.focused()) throw new HostError('PERMISSION_DENIED', 'Click the block first.');
-    if (this.picking) throw new HostError('RATE_LIMITED', 'The picker is already open.');
-    if (this.cancels >= PICKER_CANCELS) {
-      throw new HostError('RATE_LIMITED', 'Click the block again to choose a database.');
+    if (this.idle() || !this.options.focused()) {
+      throw new HostError('PERMISSION_DENIED', 'Click the block first.');
     }
-    this.picking = true;
+    this.takeDialog();
     try {
       const picked = await this.options.databases.pick(this.abort.signal);
       if (!picked || this.disposed) {
@@ -628,16 +865,68 @@ export class PluginHost {
     }
   }
 
+  /** One of the app's dialogs at a time, and none after three cancels until the frame is focused again. */
+  private takeDialog(): void {
+    if (this.picking) throw new HostError('RATE_LIMITED', 'A dialog is already open.');
+    if (this.cancels >= PICKER_CANCELS) {
+      throw new HostError('RATE_LIMITED', 'Click the plugin again first.');
+    }
+    this.picking = true;
+  }
+
+  // Keys
+
+  private declaredSecret(value: unknown) {
+    const id = string(value, 'id');
+    const declared = this.options.manifest.secrets?.find((s) => s.id === id);
+    if (!declared) throw new HostError('BAD_REQUEST', 'The plugin has no key of that name.');
+    return declared;
+  }
+
+  private async secretStatus(params: Record<string, unknown>) {
+    const { id } = this.declaredSecret(params.id);
+    return this.options.secrets ? this.options.secrets.status(id) : 'unavailable';
+  }
+
+  private async requestSecret(params: Record<string, unknown>) {
+    const { id } = this.declaredSecret(params.id);
+    const { secrets } = this.options;
+    if (!secrets) throw new HostError('UNSUPPORTED', 'Keys do not work here.');
+    this.clicked();
+    this.takeDialog();
+    try {
+      const answer = await secrets.request(id, this.abort.signal);
+      if (answer !== 'saved' || this.disposed) {
+        this.cancels++;
+        return 'cancelled';
+      }
+      this.cancels = 0;
+      return answer;
+    } finally {
+      this.picking = false;
+    }
+  }
+
+  /** What `net.ts` calls for the header of a request with `secret`. */
+  private secretFor(value: unknown, url: URL): (() => Promise<SecretHeader>) | undefined {
+    if (value === undefined) return;
+    const { id, host } = this.declaredSecret(value);
+    if (url.hostname !== host) {
+      throw new HostError('PERMISSION_DENIED', 'This key is for another host.');
+    }
+    const { secrets } = this.options;
+    if (!secrets) throw new HostError('SECRET_NEEDED', 'There is no key here.');
+    return () => secrets.apply(id, url);
+  }
+
   // Databases
 
   private grants(): string {
-    return this.view === 'block'
-      ? this.block.read().grants
-      : (this.options.document?.grants() ?? '');
+    return this.inElement ? this.block.read().grants : (this.options.document?.grants() ?? '');
   }
 
   private saveGrants(grants: string): void {
-    if (this.view === 'block') this.block.write({ grants }, { history: false });
+    if (this.inElement) this.block.write({ grants }, { history: false });
     else this.options.document?.setGrants(grants);
   }
 
@@ -754,14 +1043,36 @@ export class PluginHost {
 
   // Network
 
+  /**
+   * What the call asks for decides what it needs, so it is all checked here. Each field is read once, and everything
+   * up to the first wait runs at once, on the values that were checked.
+   */
   private async netFetch(params: Record<string, unknown>) {
-    const url = checkFetchUrl(params.url, this.options.manifest.network);
-    const headers = checkFetchHeaders(params.headers);
+    const { url: to, method: asked, headers: given, body: sent, secret: keyId } = params;
+    const { manifest } = this.options;
+    const v4 = manifest.apiVersion >= 4;
+    if (!v4 && (asked !== undefined || sent !== undefined || keyId !== undefined)) {
+      throw new HostError('UNSUPPORTED', 'This needs apiVersion 4.');
+    }
+    const method = checkFetchMethod(asked);
+    if (method !== 'GET' && !manifest.permissions.includes('network:write')) {
+      throw new HostError('PERMISSION_DENIED', 'The plugin does not declare network:write.');
+    }
+    if (keyId !== undefined && !manifest.permissions.includes('secrets')) {
+      throw new HostError('PERMISSION_DENIED', 'The plugin does not declare secrets.');
+    }
+    const url = checkFetchUrl(to, manifest.network);
+    const headers = checkFetchHeaders(given, v4);
+    const body = checkFetchBody(method, sent);
+    const write = method === 'GET' ? undefined : { method, body, check: () => this.checkWrite() };
+    write?.check();
+    const secret = this.secretFor(keyId, url);
     const release = this.limiter.takeFetch(this.timers.now());
     if (!release) throw new HostError('RATE_LIMITED', 'Too many requests.');
     const controller = new AbortController();
+    // A closed frame ends reads. A write runs to its end: a save must not be cut off.
     const onDispose = () => controller.abort();
-    this.abort.signal.addEventListener('abort', onDispose);
+    if (!write) this.abort.signal.addEventListener('abort', onDispose);
     let timedOut = false;
     const timeout = this.timers.set(() => {
       timedOut = true;
@@ -774,6 +1085,8 @@ export class PluginHost {
         headers,
         controller.signal,
         () => timedOut,
+        secret,
+        write,
       );
     } finally {
       this.timers.clear(timeout);
@@ -784,13 +1097,13 @@ export class PluginHost {
 
   // What the app tells the frame
 
-  /** The block's `data` changed (undo, another device). The plugin's own write is not echoed back. */
+  /** The element's `data` changed (undo, another device). The plugin's own write is not echoed back. */
   dataChanged(): void {
-    if (!this.started || this.disposed || this.view !== 'block') return;
+    if (!this.started || this.disposed || !this.inElement) return;
     const { data } = this.block.read();
-    if (data === this.lastData) return;
+    if (data === this.lastData || data === this.writing) return;
     this.lastData = data;
-    const payload = { data: data ? (JSON.parse(data) as unknown) : null };
+    const payload = { data: parseData(data) };
     this.options.post({ type: 'event', event: 'data.changed', payload });
   }
 
@@ -827,8 +1140,20 @@ export class PluginHost {
   }
 
   private inset(): number {
-    if (this.view === 'block' || !this.options.manifest.fullHeight) return 0;
+    if (this.inElement || !this.options.manifest.fullHeight) return 0;
     return this.options.bottomInset?.() ?? 0;
+  }
+
+  /**
+   * The person starts or stops using a canvas component. What waits is saved first, as what it was (a step only when
+   * it was sent during use), then the undo step ends and the other write window begins.
+   */
+  setInUse(on: boolean): void {
+    if (this.disposed || this.view !== 'canvas' || on === this.inUse) return;
+    this.timers.clear(this.writeTimer);
+    this.flush();
+    this.options.block?.stopCapturing?.();
+    this.inUse = on;
   }
 
   /** Writes what is waiting now: the tab is being hidden or closed. */
@@ -837,6 +1162,7 @@ export class PluginHost {
     this.timers.clear(this.writeTimer);
     this.flush();
     this.session?.flush();
+    this.settingsQueue?.flush();
   }
 
   /** The frame got focus: the picker may be asked for again. */
@@ -855,9 +1181,21 @@ export class PluginHost {
     this.timers.clear(this.writeTimer);
     this.flush();
     this.session?.dispose();
+    this.settingsQueue?.flush();
+    this.unwatchSettings?.();
     this.disposed = true;
     this.abort.abort();
     for (const id of [...this.watches.keys()]) this.unwatch(id);
+  }
+}
+
+/** Stored data that isn't JSON leaves the plugin empty; the stored value stays until it saves. */
+function parseData(data: string): unknown {
+  if (!data) return null;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return null;
   }
 }
 

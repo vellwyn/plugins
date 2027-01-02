@@ -2,11 +2,13 @@ import { el, mount } from '../../../sdk/ui';
 import type { Vellwyn } from '../../../sdk/sdk';
 import {
   fallbackText,
+  KEY_ID,
   type Link,
   type Loaded,
   linkUrl,
   load,
   loadAvatar,
+  pageText,
   parseLink,
   problemText,
   shortName,
@@ -35,10 +37,11 @@ let avatar: string | null = null;
 let editing = false;
 let invalid = false;
 let asked = '';
+/** Counts the loads: an older one that answers late is dropped. */
+let round = 0;
 
-/** Writes the link and the fallback together, and only when the fallback would change. */
-function save(link: Link): void {
-  const seen = fallbackText(link, loaded?.card ?? null);
+/** Writes the link and the fallback together. */
+function save(link: Link, seen: string): void {
   state = { link, seen };
   void vellwyn.block
     .setData({ url: linkUrl(link), seen }, { fallback: { text: seen } })
@@ -50,14 +53,18 @@ async function refresh(): Promise<void> {
   if (!link) return;
   const url = linkUrl(link);
   asked = url;
+  const mine = ++round;
   const next = await load(vellwyn, link);
-  // The link changed while this one was loading.
-  if (asked !== url) return;
+  // The link changed, or a newer load started, while this one was loading.
+  if (asked !== url || mine !== round) return;
   loaded = next;
-  if (next.card && !vellwyn.readOnly && fallbackText(link, next.card) !== state.seen) save(link);
+  const seen = pageText(link, next, state.seen);
+  if (seen !== null && !vellwyn.readOnly) save(link, seen);
   redraw();
-  const image = next.card ? await loadAvatar(vellwyn, next.card.avatar) : null;
-  if (asked !== url) return;
+  const image = next.card
+    ? await loadAvatar(vellwyn, next.card.avatar, { keep: !next.usedKey })
+    : null;
+  if (asked !== url || mine !== round) return;
   avatar = image;
   redraw();
 }
@@ -66,7 +73,8 @@ function show(link: Link): void {
   editing = false;
   loaded = null;
   avatar = null;
-  save(link);
+  // The same link again keeps its saved text: it may be a title from when the item was public.
+  if (!state.link || linkUrl(state.link) !== linkUrl(link)) save(link, fallbackText(link, null));
   redraw();
   void refresh();
 }
@@ -109,6 +117,19 @@ const open = (link: Link) => () => {
   void vellwyn.ui.openUrl(linkUrl(link)).catch(() => {});
 };
 
+/** Opens the app's own dialog for the key; the card never sees what is typed there. */
+async function askForKey(): Promise<void> {
+  try {
+    if ((await vellwyn.secrets.request(KEY_ID)) === 'saved') await refresh();
+  } catch {
+    void vellwyn.ui.toast('Click the card and try again.').catch(() => {});
+  }
+}
+
+function keyButton(label: string): HTMLElement {
+  return el('button', { type: 'button', click: () => void askForKey() }, label);
+}
+
 const STATE = { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft', '': '' };
 
 function card(link: Link): HTMLElement[] {
@@ -122,7 +143,9 @@ function card(link: Link): HTMLElement[] {
       'div',
       { class: 'row' },
       el('button', { type: 'button', click: open(link) }, 'Open on GitHub'),
-      problem && problem.kind !== 'moved' && problem.kind !== 'missing'
+      problem?.kind === 'private' ? keyButton('Add a key') : null,
+      problem?.kind === 'refused' ? keyButton('Change the key') : null,
+      problem && ['rate', 'offline', 'failed'].includes(problem.kind)
         ? el('button', { type: 'button', click: () => void refresh() }, 'Try again')
         : null,
       vellwyn.readOnly

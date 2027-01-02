@@ -18,12 +18,18 @@ button,select{font:inherit;color:inherit;background:var(--card);border:1px solid
 #block.narrow{width:320px}
 #block.page{width:100%}
 #block.page.narrow{width:390px}
+#stage.canvas{display:inline-block;background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:16px 16px}
+#stage.canvas.plain{background-image:none}
+#block.canvas{max-width:none;background:none;border:0;border-radius:0;resize:both}
 #topbar{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:6px 12px;border-bottom:1px solid var(--line)}
 #topbar[hidden]{display:none}
 iframe{display:block;width:100%;border:0}
-#frames{display:flex}
+#frames{display:flex;position:relative}
+#click-cover{position:absolute;inset:0;border:0;border-radius:0;background:transparent;cursor:pointer}
 #frames iframe{flex:1;min-width:0}
 #frames iframe+iframe{border-left:1px solid var(--line)}
+#block.canvas #frames{position:relative;height:100%}
+#cover{position:absolute;inset:0}
 #pin-bar{position:absolute;left:0;bottom:0;height:32px;box-sizing:border-box;padding:0 12px;display:flex;align-items:center;background:var(--card);border:1px solid var(--line);border-width:1px 1px 0 0}
 /* biome-ignore lint/complexity/noImportantStyles: a `display` rule above must not show a hidden part again */
 [hidden]{display:none!important}
@@ -40,7 +46,8 @@ ul{margin:0;padding-left:16px;max-height:260px;overflow:auto;overflow-wrap:anywh
 <label id="type-field">Block type <select id="type"></select></label>
 <label><input type="checkbox" id="dark"> Dark</label>
 <label><input type="checkbox" id="readonly"> Read-only</label>
-<label><input type="checkbox" id="narrow"> Narrow</label>
+<label id="narrow-field"><input type="checkbox" id="narrow"> Narrow</label>
+<label id="use-field" hidden><input type="checkbox" id="use"> Use</label>
 <label id="second-field"><input type="checkbox" id="second"> Second window</label>
 <label id="pins-field"><input type="checkbox" id="pins"> Pinned tabs</label>
 <button type="button" id="undo">Undo</button>
@@ -55,6 +62,8 @@ ul{margin:0;padding-left:16px;max-height:260px;overflow:auto;overflow-wrap:anywh
 <pre id="data"></pre>
 <h2>Saved on this device</h2>
 <pre id="stored"></pre>
+<h2 id="settings-title" hidden>Settings (in memory, gone on reload)</h2>
+<pre id="settings" hidden></pre>
 <p class="muted">Both are kept by this preview page in your browser, per plugin, while the port stays the same.</p>
 <h2 id="fallback-title">Fallback (what people without the plugin see)</h2>
 <pre id="fallback-text"></pre>
@@ -66,6 +75,13 @@ ul{margin:0;padding-left:16px;max-height:260px;overflow:auto;overflow-wrap:anywh
 <p>Choose a database</p>
 <button type="submit" value="sample">Tasks (12 rows)</button>
 <button type="submit" value="empty">Empty</button>
+<button type="submit" value="">Cancel</button>
+</form>
+</dialog>
+<dialog id="key" aria-label="Add a key">
+<form method="dialog">
+<p id="key-text"></p>
+<button type="submit" value="save">Save a pretend key</button>
 <button type="submit" value="">Cancel</button>
 </form>
 </dialog>

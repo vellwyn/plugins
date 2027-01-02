@@ -3,19 +3,22 @@
  * note. Only for trying a plugin; nothing here is part of one.
  */
 import type { HostDocument } from '../sandbox/document-host';
+import { HostError } from '../sandbox/errors';
 import {
   type HostDatabases,
   type HostDocuments,
   type HostOptions,
+  type HostSecrets,
   type HostStorage,
   PluginHost,
 } from '../sandbox/host';
 import { PluginLimiter } from '../sandbox/limiter';
 import type { PluginManifest } from '../sandbox/manifest';
 import { type PluginBlockAttrs, readPluginAttrs } from '../sandbox/plugin-block';
+import type { HostSettings } from '../sandbox/settings-queue';
 import { sniffBlobType } from '../sandbox/sniff';
 import { guardSvg } from '../sandbox/svg-guard';
-import type { AppShortcut, DocumentInfo, HostMessage } from '../sdk/protocol';
+import type { AppShortcut, DocumentInfo, HostMessage, SettingsScope } from '../sdk/protocol';
 import { DATABASES, type DatabaseChoice, sampleDatabases } from './preview-data';
 import * as store from './preview-store';
 import { THEMES } from './preview-theme';
@@ -31,6 +34,30 @@ export interface PreviewState {
   data: string | null;
   database: DatabaseChoice | null;
   block: string | null;
+  size: Size | null;
+  answers: PreviewAnswer[];
+  denyWrites: boolean;
+}
+
+/** One line of `--answers`: what a request gets instead of the service. */
+export interface PreviewAnswer {
+  url: string;
+  /** GET when left out. */
+  method?: string;
+  /** Only for a request with (true) or without (false) the key. */
+  withKey?: boolean;
+  status?: number;
+  headers?: Record<string, string>;
+  /** Text is sent as it is, anything else as JSON. */
+  body?: unknown;
+}
+
+/** What the preview puts where the app puts a person's key. The preview never asks for a real one. */
+const FAKE_KEY = 'preview-fake-key';
+
+export interface Size {
+  width: number;
+  height: number;
 }
 
 interface LogEntry {
@@ -52,13 +79,16 @@ document.addEventListener('securitypolicyviolation',(e)=>say('csp',e.effectiveDi
 `;
 
 interface Choice {
-  kind: 'block' | 'document' | 'page';
+  kind: 'block' | 'document' | 'page' | 'canvas';
   /** What `--block` names: the type, or the menu page's id. */
   key: string;
   /** What the plugin reads as `vellwyn.blockType`. */
   type: string;
   name: string;
   height: number;
+  /** Canvas components: the width of `height`'s box, and the smallest one. */
+  width?: number;
+  min?: Size;
   /** It keeps records: a document, or a menu page with a shared document. */
   records: boolean;
 }
@@ -140,6 +170,9 @@ async function start(): Promise<void> {
   let changedAt = Date.now();
   let second = false;
   let pins = false;
+  /** A canvas component takes the pointer and the keyboard only in use. */
+  let use = false;
+  const inElement = () => choice.kind === 'block' || choice.kind === 'canvas';
   const windows: Window_[] = [];
   const choices: Choice[] = [
     ...(manifest.blocks ?? []).map(
@@ -172,6 +205,18 @@ async function start(): Promise<void> {
         height: 560,
       }),
     ),
+    ...(manifest.canvas ?? []).map(
+      (c): Choice => ({
+        kind: 'canvas',
+        key: c.type,
+        records: false,
+        type: c.type,
+        name: c.name,
+        width: c.defaultWidth,
+        height: c.defaultHeight,
+        min: { width: c.minWidth, height: c.minHeight },
+      }),
+    ),
   ];
   let choice = (choices.find((c) => c.key === state.block) ?? choices[0]) as Choice;
   const subscribers = new Set<() => void>();
@@ -182,7 +227,8 @@ async function start(): Promise<void> {
   };
   const channel = new BroadcastChannel(prefix);
 
-  const attrsKey = () => `${prefix}:block:${choice.type}`;
+  const attrsKey = () =>
+    `${prefix}:${choice.kind === 'canvas' ? 'canvas' : 'block'}:${choice.type}`;
   const raw = (): Partial<PluginBlockAttrs> =>
     JSON.parse(localStorage.getItem(attrsKey()) ?? '{}') as Partial<PluginBlockAttrs>;
   const read = () => readPluginAttrs({ pluginId: manifest.id, blockType: choice.type, ...raw() });
@@ -211,7 +257,7 @@ async function start(): Promise<void> {
 
   await loadDoc();
   if (state.data !== null && localStorage.getItem(`${prefix}:run`) !== state.run) {
-    if (choice.kind === 'block') save({ data: state.data, pluginVersion: manifest.version });
+    if (inElement()) save({ data: state.data, pluginVersion: manifest.version });
     else if (choice.records) {
       const records = Object.entries((JSON.parse(state.data) ?? {}) as Record<string, unknown>);
       doc.records = new Map(records.map(([key, value]) => [key, JSON.stringify(value)]));
@@ -238,6 +284,116 @@ async function start(): Promise<void> {
     },
     usedBytes: async (except) =>
       [...values()].reduce((sum, [k, v]) => (k === except ? sum : sum + bytes(k) + bytes(v)), 0),
+  };
+
+  // Settings are in memory: they start empty and are gone on reload.
+  const settingsValues: Record<SettingsScope, Map<string, unknown>> = {
+    personal: new Map(),
+    workspace: new Map(),
+  };
+  const settingsWatchers = new Set<(scope: SettingsScope) => void>();
+  const settings: HostSettings = {
+    get: async (scope) => new Map(settingsValues[scope]),
+    mayWrite: (scope) => scope === 'personal' || !readOnly,
+    ready: () => true,
+    store: async (scope, changes) => {
+      for (const [key, value] of changes) {
+        if (value === null) settingsValues[scope].delete(key);
+        else settingsValues[scope].set(key, value);
+      }
+      changedAt = Date.now();
+      show();
+      for (const changed of settingsWatchers) changed(scope);
+    },
+    watch: (listener) => {
+      settingsWatchers.add(listener);
+      return () => settingsWatchers.delete(listener);
+    },
+  };
+
+  const keys = new Set<string>();
+  const declared = (id: string) => manifest.secrets?.find((s) => s.id === id);
+  const secrets: HostSecrets = {
+    status: async (id) => (keys.has(id) ? 'set' : 'not-set'),
+    request: (id, signal) =>
+      new Promise((resolve) => {
+        const dialog = $<HTMLDialogElement>('key');
+        const done = () => {
+          dialog.removeEventListener('close', done);
+          signal.removeEventListener('abort', abort);
+          if (dialog.returnValue !== 'save') return resolve('cancelled');
+          keys.add(id);
+          resolve('saved');
+        };
+        const abort = () => dialog.close('');
+        $('key-text').textContent =
+          `The app would ask for "${declared(id)?.name}", to send to ${declared(id)?.host}. The preview uses a pretend key: don't type a real one anywhere.`;
+        dialog.returnValue = '';
+        dialog.addEventListener('close', done);
+        signal.addEventListener('abort', abort);
+        dialog.showModal();
+      }),
+    apply: async (id) => {
+      const found = declared(id);
+      if (!found || !keys.has(id)) throw new HostError('SECRET_NEEDED', 'There is no key yet.');
+      return {
+        name: found.header,
+        value: found.format.replace('{secret}', FAKE_KEY),
+        key: FAKE_KEY,
+      };
+    },
+  };
+
+  /** A request with the key, or one that writes, never leaves the preview: `--answers` answers it. */
+  const request = async (url: string, init: RequestInit): Promise<Response> => {
+    const method = init.method ?? 'GET';
+    const keyed = Object.values((init.headers ?? {}) as Record<string, string>).some((value) =>
+      value.includes(FAKE_KEY),
+    );
+    const found = state.answers.find(
+      (a) =>
+        a.url === url &&
+        (a.method ?? 'GET') === method &&
+        (a.withKey === undefined || a.withKey === keyed),
+    );
+    if (!found && !keyed && method === 'GET') return fetch(url, init);
+    if (!found) {
+      $('toast').textContent =
+        `No answer in --answers for ${method} ${url}${keyed ? ' with the key' : ''}. Nothing was sent.`;
+    }
+    const status = found ? (found.status ?? 200) : 501;
+    const text = typeof found?.body === 'string';
+    const body = text ? (found?.body as string) : JSON.stringify(found?.body ?? {});
+    return new Response([204, 205, 304].includes(status) ? null : body, {
+      status,
+      headers: {
+        'content-type': text ? 'text/plain' : 'application/json',
+        ...found?.headers,
+      },
+    });
+  };
+
+  /** "Click to use": as in the app, a plugin that can write starts under a clear cover. */
+  let used = false;
+  const needsCover = () =>
+    manifest.apiVersion >= 4 &&
+    choice.kind !== 'canvas' &&
+    manifest.permissions.some((p) => p === 'network:write' || p === 'settings:workspace');
+  const drawCover = () => {
+    document.getElementById('click-cover')?.remove();
+    if (used || readOnly || !needsCover()) return;
+    const cover = document.createElement('button');
+    cover.type = 'button';
+    cover.id = 'click-cover';
+    cover.setAttribute('aria-label', 'Click to use');
+    cover.title = 'Click to use';
+    cover.addEventListener('click', () => {
+      used = true;
+      drawCover();
+      windows[0]?.frame.focus();
+      changedAt = Date.now();
+    });
+    $('frames').append(cover);
   };
 
   const pick = (signal: AbortSignal) =>
@@ -346,7 +502,9 @@ async function start(): Promise<void> {
       ? 'Records of the document'
       : own
         ? 'Documents the plugin made'
-        : 'Saved in the page';
+        : choice.kind === 'canvas'
+          ? 'Saved on the canvas'
+          : 'Saved in the page';
     $('data').textContent = own
       ? JSON.stringify(listed(), null, 2)
       : page
@@ -357,6 +515,16 @@ async function start(): Promise<void> {
           ? JSON.stringify(JSON.parse(attrs.data), null, 2)
           : 'Nothing saved yet.';
     $('stored').textContent = JSON.stringify(Object.fromEntries(values()), null, 2);
+    const scoped = manifest.permissions.some((name) => name.startsWith('settings:'));
+    $('settings-title').hidden = $('settings').hidden = !scoped;
+    $('settings').textContent = JSON.stringify(
+      {
+        personal: Object.fromEntries(settingsValues.personal),
+        workspace: Object.fromEntries(settingsValues.workspace),
+      },
+      null,
+      2,
+    );
     const text = page ? doc.preview.text : attrs.fallbackText;
     const svg = page ? doc.preview.svg : attrs.fallbackSvg;
     $('fallback-title').textContent = page
@@ -384,14 +552,18 @@ async function start(): Promise<void> {
   const pageHeight = () => choice.height - (pins && !manifest.fullHeight ? PIN_BAR : 0);
 
   function mountFrame(): void {
-    const page = choice.kind !== 'block';
+    const page = !inElement();
+    const canvas = choice.kind === 'canvas';
     let loads = 0;
     const element = document.createElement('iframe');
     element.title = manifest.name;
     element.setAttribute('sandbox', 'allow-scripts');
     element.setAttribute('referrerpolicy', 'no-referrer');
     element.style.colorScheme = 'normal';
-    element.style.height = `${page ? pageHeight() : (read().height ?? choice.height)}px`;
+    element.style.height = canvas
+      ? '100%'
+      : `${page ? pageHeight() : (read().height ?? choice.height)}px`;
+    if (canvas) element.tabIndex = -1;
     const options: HostOptions = {
       manifest,
       blockType: choice.type,
@@ -425,6 +597,8 @@ async function start(): Promise<void> {
         $('opened').textContent = `The plugin saved ${name} (${type}, ${data.byteLength} bytes)`;
       },
       resize: (height) => {
+        // A component is the size of its box, whatever it asks.
+        if (canvas) return;
         element.style.height = `${height}px`;
         changedAt = Date.now();
       },
@@ -437,11 +611,16 @@ async function start(): Promise<void> {
         link.textContent = `The plugin asked to open ${url}`;
         $('opened').replaceChildren(link);
       },
-      leaveFocus: () => $(page ? 'crumb' : 'stage').focus(),
+      leaveFocus: () => (canvas ? setUse(false) : $(page ? 'crumb' : 'stage').focus()),
       stopped: () => errors.push('The frame was started twice, so the app stops the plugin.'),
       databases: databaseHost,
       documents: documentsHost,
       storage,
+      settings,
+      secrets,
+      fetch: request,
+      used: () => used,
+      writesOff: () => state.denyWrites,
       limiter,
       ...(page
         ? {
@@ -453,6 +632,7 @@ async function start(): Promise<void> {
             },
           }
         : {
+            ...(canvas ? { view: 'canvas' as const } : {}),
             block: {
               read,
               write: (patch, { history: keepUndo }) => {
@@ -481,6 +661,35 @@ async function start(): Promise<void> {
     // Set before it is added, or the empty frame's own load counts as the first one.
     element.src = '/plugin-frame.html';
     $('frames').append(element);
+    if (canvas) {
+      // As in the app, out of use the component takes no click.
+      const cover = document.createElement('div');
+      cover.id = 'cover';
+      cover.title = 'Double-click to use';
+      cover.addEventListener('dblclick', () => setUse(true));
+      $('frames').append(cover);
+    }
+  }
+
+  function setUse(on: boolean): void {
+    use = on && choice.kind === 'canvas';
+    ($('use') as HTMLInputElement).checked = use;
+    for (const w of windows) {
+      w.host.setInUse(use);
+      if (choice.kind !== 'canvas') continue;
+      w.frame.tabIndex = use ? 0 : -1;
+      if (use) w.frame.focus();
+      else if (document.activeElement === w.frame) w.frame.blur();
+    }
+    const cover = document.getElementById('cover');
+    if (cover) cover.hidden = use;
+    changedAt = Date.now();
+  }
+
+  function resizeBox(size: Size): void {
+    const box = $('block').style;
+    box.width = `${size.width}px`;
+    box.height = `${size.height}px`;
   }
 
   /** Saves what waits and takes every frame away. */
@@ -493,7 +702,20 @@ async function start(): Promise<void> {
 
   function mount(): void {
     unmount();
-    const page = choice.kind !== 'block';
+    const page = !inElement();
+    const canvas = choice.kind === 'canvas';
+    use = false;
+    ($('use') as HTMLInputElement).checked = false;
+    $('use-field').hidden = !canvas;
+    $('narrow-field').hidden = canvas;
+    $('stage').classList.toggle('canvas', canvas);
+    $('block').classList.toggle('canvas', canvas);
+    if (canvas) {
+      $('block').classList.remove('narrow');
+      $('block').style.minWidth = `${choice.min?.width}px`;
+      $('block').style.minHeight = `${choice.min?.height}px`;
+      resizeBox(state.size ?? { width: choice.width ?? 0, height: choice.height });
+    } else $('block').removeAttribute('style');
     $('block').classList.toggle('page', page);
     $('topbar').hidden = !page;
     $('crumb').textContent = choice.name;
@@ -504,6 +726,8 @@ async function start(): Promise<void> {
     $('change-row').hidden = !manifest.permissions?.includes('database:pick');
     mountFrame();
     if (page && second) mountFrame();
+    used = false;
+    drawCover();
     show();
   }
 
@@ -538,7 +762,7 @@ async function start(): Promise<void> {
       };
       source.waiting.set(message.id, entry);
       // `mount` from sdk/ui.ts asks for its height everywhere; on a full page the answer is no, and that is fine.
-      if (choice.kind === 'block' || message.method !== 'ui.resize') note(entry);
+      if (inElement() || message.method !== 'ui.resize') note(entry);
     }
     source.host.handle(event);
   });
@@ -556,7 +780,14 @@ async function start(): Promise<void> {
     narrow?: boolean;
     second?: boolean;
     pins?: boolean;
+    use?: boolean;
+    size?: Size;
+    /** Hides the board, to see whether the component itself drew anything. */
+    plain?: boolean;
   }) => {
+    if (next.use !== undefined) setUse(next.use);
+    if (next.size !== undefined) resizeBox(next.size);
+    if (next.plain !== undefined) $('stage').classList.toggle('plain', next.plain);
     if (next.mode !== undefined && next.mode !== mode) {
       mode = next.mode;
       document.documentElement.classList.toggle('dark', mode === 'dark');
@@ -565,6 +796,7 @@ async function start(): Promise<void> {
     if (next.readOnly !== undefined && next.readOnly !== readOnly) {
       readOnly = next.readOnly;
       for (const w of windows) w.host.readOnlyChanged();
+      drawCover();
     }
     if (next.narrow !== undefined) $('block').classList.toggle('narrow', next.narrow);
     if (next.second !== undefined && next.second !== second) {
@@ -573,7 +805,7 @@ async function start(): Promise<void> {
     }
     if (next.pins !== undefined && next.pins !== pins) {
       pins = next.pins;
-      const page = choice.kind !== 'block';
+      const page = !inElement();
       $('pin-bar').hidden = !page || !pins;
       for (const w of windows) {
         if (page) w.frame.style.height = `${pageHeight()}px`;
@@ -592,7 +824,9 @@ async function start(): Promise<void> {
   select.replaceChildren(
     ...choices.map((c, i) => {
       const label =
-        c.kind === 'block' ? c.name : `${c.name} (${c.kind === 'page' ? 'menu page' : 'document'})`;
+        c.kind === 'block'
+          ? c.name
+          : `${c.name} (${{ page: 'menu page', document: 'document', canvas: 'canvas component' }[c.kind]})`;
       return new Option(label, String(i), false, c === choice);
     }),
   );
@@ -621,14 +855,21 @@ async function start(): Promise<void> {
   for (const id of ['dark', 'readonly', 'narrow', 'second', 'pins']) {
     $(id).addEventListener('change', checked(id));
   }
+  $('use').addEventListener('change', (event) =>
+    setUse((event.target as HTMLInputElement).checked),
+  );
   $('reset').addEventListener('click', async () => {
     // Disposed first: a host saves what waits when it goes.
     unmount();
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(`${prefix}:block:`) || key === storageKey) localStorage.removeItem(key);
+      const element = key.startsWith(`${prefix}:block:`) || key.startsWith(`${prefix}:canvas:`);
+      if (element || key === storageKey) localStorage.removeItem(key);
     }
     await store.removePrefix(`${prefix}:`);
     doc = emptyDoc();
+    settingsValues.personal.clear();
+    settingsValues.workspace.clear();
+    keys.clear();
     history.length = 0;
     log.length = errors.length = violations.length = 0;
     mount();
@@ -656,6 +897,18 @@ async function start(): Promise<void> {
       set: apply,
       report: () => ({
         ready: windows.every((w) => w.ready),
+        /** The sizes `--shot` takes a component's pictures at. */
+        canvas:
+          choice.kind === 'canvas'
+            ? {
+                base: state.size ?? { width: choice.width ?? 0, height: choice.height },
+                small: choice.min,
+                large: {
+                  width: Math.min((choice.width ?? 0) * 2, 2000),
+                  height: Math.min(choice.height * 2, 2000),
+                },
+              }
+            : null,
         idle: Date.now() - changedAt,
         pending: windows.reduce((sum, w) => sum + w.waiting.size, 0),
         errors,

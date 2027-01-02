@@ -1,7 +1,10 @@
 /** The GitHub card's logic, with no DOM. Everything from GitHub and from the cache is checked before it is used. */
 import type { Vellwyn } from '../../../sdk/sdk';
 
-export type Api = Pick<Vellwyn, 'net' | 'storage'>;
+export type Api = Pick<Vellwyn, 'net' | 'storage' | 'secrets'>;
+
+/** The manifest's id of the person's GitHub token. The card asks for it by this name and never sees it. */
+export const KEY_ID = 'token';
 
 export const CACHE_MS = 10 * 60 * 1000;
 const AVATAR_HOST = 'avatars.githubusercontent.com';
@@ -26,13 +29,22 @@ export interface Card {
 }
 
 export type Problem =
-  | { kind: 'moved' | 'missing' | 'offline' | 'failed' }
+  /**
+   * `private`: not found without a key, and a key could be added. `refused`: GitHub doesn't accept the key.
+   * `unseen`: not found with the key.
+   */
+  | { kind: 'moved' | 'missing' | 'private' | 'refused' | 'unseen' | 'offline' | 'failed' }
   /** `until`: when GitHub takes requests again, in milliseconds, or null when it didn't say. */
   | { kind: 'rate'; until: number | null };
 
 export interface Loaded {
   card: Card | null;
   problem: Problem | null;
+  /**
+   * The card came with the person's key. It may be private, and the page is read by other people: it is shown and
+   * nothing of it is kept, neither on the device nor in the page.
+   */
+  usedKey?: boolean;
 }
 
 /** Only github.com issue, pull request and repository links. */
@@ -184,6 +196,48 @@ async function whyFailed(api: Api, error: unknown): Promise<Problem> {
   }
 }
 
+const limited = (status: number, headers: Record<string, string>): boolean =>
+  status === 429 ||
+  (status === 403 && (headers['x-ratelimit-remaining'] === '0' || 'retry-after' in headers));
+
+function readAnswer(link: Link, bodyText: string | undefined): Card | null {
+  try {
+    return fromGitHub(link, JSON.parse(bodyText ?? ''));
+  } catch {
+    return null;
+  }
+}
+
+/** The answers that a key may change. Everything else is the same with and without one. */
+const KEY_HELPS = new Set([401, 403, 404, 429]);
+
+/** The same request with the person's key. Only called after one without it was turned away. */
+async function loadWithKey(
+  api: Api,
+  link: Link,
+  headers: Record<string, string>,
+  stale: (problem: Problem) => Loaded,
+  now: number,
+): Promise<Loaded | null> {
+  let answer: Awaited<ReturnType<Api['net']['fetch']>>;
+  try {
+    answer = await api.net.fetch(apiUrl(link), { headers, secret: KEY_ID });
+  } catch (error) {
+    // The key went away in between: the answer without it stands.
+    if (record(error).code === 'SECRET_NEEDED') return null;
+    return stale(await whyFailed(api, error));
+  }
+  const { status } = answer;
+  if (status === 401) return stale({ kind: 'refused' });
+  if (limited(status, answer.headers)) {
+    return stale({ kind: 'rate', until: until(answer.headers, now) });
+  }
+  // A 403 that is no rate limit: the token has no access to this repository.
+  if (status === 403 || status === 404) return { card: null, problem: { kind: 'unseen' } };
+  const card = status === 200 ? readAnswer(link, answer.bodyText) : null;
+  return card ? { card, problem: null, usedKey: true } : stale({ kind: 'failed' });
+}
+
 export async function load(api: Api, link: Link, now = Date.now()): Promise<Loaded> {
   const key = `card:${link.kind}:${shortName(link)}`;
   const cached = await readCache(api, key);
@@ -193,7 +247,8 @@ export async function load(api: Api, link: Link, now = Date.now()): Promise<Load
     return { card: cached.card, problem: null };
   }
   const stale = (problem: Problem): Loaded => ({ card: cached?.card ?? null, problem });
-  const headers: Record<string, string> = { accept: 'application/vnd.github+json' };
+  const accept = { accept: 'application/vnd.github+json' };
+  const headers: Record<string, string> = { ...accept };
   // A `304` doesn't count against the hourly limit.
   if (cached?.etag) headers['if-none-match'] = cached.etag;
   let answer: Awaited<ReturnType<Api['net']['fetch']>>;
@@ -207,27 +262,35 @@ export async function load(api: Api, link: Link, now = Date.now()): Promise<Load
     await keep({ ...cached, at: now });
     return { card: cached.card, problem: null };
   }
-  if (status === 404 || status === 410) return { card: null, problem: { kind: 'missing' } };
-  const limited =
-    status === 429 ||
-    (status === 403 &&
-      (answer.headers['x-ratelimit-remaining'] === '0' || 'retry-after' in answer.headers));
-  if (limited) return stale({ kind: 'rate', until: until(answer.headers, now) });
-  if (status !== 200) return stale({ kind: 'failed' });
-  let body: unknown;
-  try {
-    body = JSON.parse(answer.bodyText ?? '');
-  } catch {
-    return stale({ kind: 'failed' });
+  let offerKey = false;
+  if (KEY_HELPS.has(status)) {
+    const have = await api.secrets.status(KEY_ID).catch(() => 'unavailable' as const);
+    // Without `if-none-match`: the saved etag belongs to the public answer.
+    const keyed = have === 'set' ? await loadWithKey(api, link, accept, stale, now) : null;
+    if (keyed) return keyed;
+    offerKey = have !== 'unavailable';
   }
-  const card = fromGitHub(link, body);
+  if (status === 404 || status === 410) {
+    return { card: null, problem: { kind: status === 404 && offerKey ? 'private' : 'missing' } };
+  }
+  if (limited(status, answer.headers)) {
+    return stale({ kind: 'rate', until: until(answer.headers, now) });
+  }
+  const card = status === 200 ? readAnswer(link, answer.bodyText) : null;
   if (!card) return stale({ kind: 'failed' });
   await keep({ card, etag: text(answer.headers.etag, 200), at: now });
   return { card, problem: null };
 }
 
-/** The avatar as a `data:` URL, or null. No conditional headers: the image host refuses their preflight. */
-export async function loadAvatar(api: Api, avatar: string): Promise<string | null> {
+/**
+ * The avatar as a `data:` URL, or null. No conditional headers: the image host refuses their preflight. With
+ * `keep: false`, for a card that came with the key, the picture is not stored.
+ */
+export async function loadAvatar(
+  api: Api,
+  avatar: string,
+  { keep = true }: { keep?: boolean } = {},
+): Promise<string | null> {
   const url = avatarUrl(avatar);
   if (!url) return null;
   const key = `avatar:${url}`.slice(0, 200);
@@ -241,11 +304,21 @@ export async function loadAvatar(api: Api, avatar: string): Promise<string | nul
     const bytes = answer.bodyBase64 ?? '';
     if (answer.status !== 200 || !AVATAR_TYPES.test(type) || !bytes) return null;
     const data = `data:${type};base64,${bytes}`;
-    if (data.length <= AVATAR_MAX) await api.storage.set(key, data).catch(() => {});
+    if (keep && data.length <= AVATAR_MAX) await api.storage.set(key, data).catch(() => {});
     return data;
   } catch {
     return null;
   }
+}
+
+/**
+ * The text to write into the page after a load, or null to leave the page as it is. Nothing is written after a load
+ * with the key, so a title saved while the item was public stays.
+ */
+export function pageText(link: Link, loaded: Loaded, saved: string): string | null {
+  if (!loaded.card || loaded.usedKey) return null;
+  const next = fallbackText(link, loaded.card);
+  return next === saved ? null : next;
 }
 
 /** What a reader without the plugin sees. */
@@ -265,6 +338,9 @@ export function problemText(problem: Problem, locale: string): string {
   return {
     moved: 'This repository moved: open on GitHub',
     missing: "This repository or item isn't public or doesn't exist.",
+    private: 'This may be private.',
+    refused: 'GitHub refused your key.',
+    unseen: "Not found, or your key can't see it.",
     offline: "Can't reach GitHub. Try again when you're online.",
     failed: "GitHub didn't answer. Try again.",
   }[problem.kind];

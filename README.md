@@ -1,11 +1,11 @@
 # Vellwyn plugins
 
-A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app, or whole pages of its own. It is two
-files: `manifest.json` (what it is and what it asks for) and `bundle.js` (one script, at most 1 MB, or 6 MB with
-`apiVersion` 2) that runs in a sandboxed frame.
+A plugin adds blocks to pages in [Vellwyn](https://vellwyn.com), a note app, whole pages of its own, or components on
+a canvas. It is two files: `manifest.json` (what it is and what it asks for) and `bundle.js` (one script, at most 1 MB, or 6 MB with
+`apiVersion` 2 or 3) that runs in a sandboxed frame.
 
-**Plugins work on Vellwyn Cloud, in the browser and in the desktop apps from version 0.17.0. Self-hosted servers get them in
-a later release.**
+**Plugins work in the browser and in the desktop apps, on Vellwyn Cloud, on self-hosted servers and without a server.
+Self-hosted servers, and apps without a server, need a version newer than 0.17.0.**
 
 **A plugin you load yourself runs only on your own device. To offer it to everyone, [send it as a pull
 request](#publish-your-plugin): we review it before it can go into the store.**
@@ -16,13 +16,15 @@ itself.
 | Folder               | Plugin      | What it does                                                                     |
 | -------------------- | ----------- | -------------------------------------------------------------------------------- |
 | `plugins/github/`    | GitHub card | Live cards for GitHub issues, pull requests and repositories                     |
+| `plugins/timer/`     | Timer       | A countdown on a canvas                                                          |
 | `plugins/chart/`     | Chart       | A bar, line or donut chart, or one number, from a database. Ships inside the app |
 | `plugins/countdown/` | Countdown   | Counts the days to a date. Ships inside the app                                  |
 
 Every plugin has its own folder in `plugins/`; the commands take the folder's name.
 
 The manifest, permissions, limits and the `vellwyn` object are in [docs/reference.md](docs/reference.md); how to make
-a plugin draw a whole page is in [docs/pages.md](docs/pages.md).
+a plugin draw a whole page is in [docs/pages.md](docs/pages.md), and canvas components are in
+[docs/canvas.md](docs/canvas.md).
 
 ## Make one with an AI agent
 
@@ -41,13 +43,15 @@ bun install
 bun run new hello        # a small working block in plugins/hello/
 bun run new list --document   # a full page: a shared list
 bun run new habits --page     # a sidebar item with a shared page
+bun run new tally --canvas    # a component on a canvas
 bun run preview hello    # try it on a local page, in the app's sandbox
 bun run check hello      # everything the app would refuse, with how to fix it
 bun run build hello      # dist/hello/manifest.json and dist/hello/bundle.js
 ```
 
 `preview` prints a local address. The page has the plugin with switches for dark, read-only and narrow, undo, sample
-databases, the saved data and a log of requests. With `--shot` it saves pictures instead, using an installed Chrome,
+databases, the saved data and a log of requests. It never needs a real key (see
+[Trying keys and writes](docs/reference.md#trying-keys-and-writes)). With `--shot` it saves pictures instead, using an installed Chrome,
 Chromium or Edge (`CHROME_PATH` points to another one). It can't show other members or the page around the block.
 
 ## Load it in Vellwyn
@@ -77,7 +81,7 @@ bun install
 bun run build github
 ```
 
-The printed `sha256` must match the one in the index. For GitHub card 1.0.0 it starts with `16b9919`. Another Bun
+The printed `sha256` must match the one in the index. For GitHub card 1.1.0 it starts with `f20d357`. Another Bun
 version can produce different bytes. The same goes for a large library with its own dependencies:
 those are not pinned here, so its bytes can differ a little.
 
@@ -99,7 +103,8 @@ its line in `devDependencies` in `package.json`, with an exact version, and the 
 A change to `sdk/`, `sandbox/` or `tools/` starts as an issue: they mirror the app.
 
 **What we look at:** what the code does with people's notes, whether it asks only for the permissions and hosts it
-needs, readable source (nothing minified or obfuscated), no passwords or keys, the licenses of what you bundle, and how
+needs, for a key whether its host belongs to the service and could echo it back, what each write does, readable source
+(nothing minified or obfuscated), no passwords or keys, the licenses of what you bundle, and how
 it looks in light, dark and narrow. We may ask for changes or say no.
 
 **After the merge:** merging adds the source here; it doesn't publish the plugin. We build it from this source, sign it

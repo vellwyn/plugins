@@ -1,0 +1,22 @@
+{
+  "id": "vellwyn.timer",
+  "name": "Timer",
+  "version": "1.0.0",
+  "apiVersion": 3,
+  "description": "A countdown on your canvas. Everyone on the canvas sees the same end time.",
+  "author": "Vellwyn",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8b8b8b\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"14\" r=\"8\"/><path d=\"M12 10v4l2 2M10 2h4\"/></svg>",
+  "permissions": [],
+  "network": [],
+  "canvas": [
+    {
+      "type": "timer",
+      "name": "Timer",
+      "keywords": ["countdown", "clock", "pomodoro"],
+      "defaultWidth": 240,
+      "defaultHeight": 160,
+      "minWidth": 160,
+      "minHeight": 110
+    }
+  ]
+}

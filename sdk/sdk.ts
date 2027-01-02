@@ -3,12 +3,14 @@ import {
   type DatabaseResult,
   type DocumentInfo,
   type ErrorCode,
+  type FetchMethod,
   type FetchResult,
   type HostMessage,
   type InitMessage,
   type Method,
   type PluginTheme,
   type RecordChanges,
+  type SettingsScope,
 } from './protocol';
 
 /** Fixed colors for fallback SVGs: each reads on a light and on a dark card. */
@@ -139,6 +141,19 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
       onChange: on<{ databaseId: string }>('database.changed'),
       onRevoked: on<{ databaseId: string }>('database.revoked'),
     }),
+    settings: Object.freeze({
+      get: (scope: SettingsScope) => call<Record<string, unknown>>('settings.get', { scope }),
+      set: (scope: SettingsScope, key: string, value: unknown) =>
+        call<void>('settings.set', { scope, key, value }),
+      canSet: (scope: SettingsScope) => call<boolean>('settings.canSet', { scope }),
+      onChange: on<{ scope: SettingsScope; values: Record<string, unknown> }>('settings.changed'),
+    }),
+    secrets: Object.freeze({
+      /** Whether the person gave the app a key for this id. The plugin never gets the key. */
+      status: (id: string) => call<'set' | 'not-set' | 'unavailable'>('secrets.status', { id }),
+      /** Opens the app's dialog for the key. Needs a click in the plugin. */
+      request: (id: string) => call<'saved' | 'cancelled'>('secrets.request', { id }),
+    }),
     storage: Object.freeze({
       get: (key: string) => call<unknown>('storage.get', { key }),
       set: (key: string, value: unknown) => call<void>('storage.set', { key, value }),
@@ -162,8 +177,22 @@ export function createSdk(init: InitMessage, send: (message: unknown) => void) {
       get: (ref: string) => call<{ bytes: Uint8Array; type: string } | null>('files.get', { ref }),
     }),
     net: Object.freeze({
-      fetch: (url: string, options?: { headers?: Record<string, string> }) =>
-        call<FetchResult>('net.fetch', { url, headers: options?.headers }),
+      fetch: (
+        url: string,
+        options?: {
+          method?: FetchMethod;
+          headers?: Record<string, string>;
+          body?: string | Uint8Array;
+          secret?: string;
+        },
+      ) =>
+        call<FetchResult>('net.fetch', {
+          url,
+          method: options?.method,
+          headers: options?.headers,
+          body: options?.body,
+          secret: options?.secret,
+        }),
     }),
   });
 

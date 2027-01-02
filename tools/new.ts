@@ -1,6 +1,7 @@
 /**
- * Makes a small working plugin to start from: `bun run new <folder> [--name "My plugin"]` makes a block, and with
- * `--document` a plugin whose documents are full pages: a list that keeps one record per item.
+ * Makes a small working plugin to start from: `bun run new <folder> [--name "My plugin"]` makes a block, with
+ * `--document` a plugin whose documents are full pages (a list that keeps one record per item), and with `--canvas`
+ * a canvas component.
  */
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -10,7 +11,9 @@ import { folderName, pluginPath } from './folders';
 const root = join(import.meta.dirname, '..');
 
 function fail(message: string): never {
-  console.error(`${message}\nUsage: bun run new <folder> [--document] [--name "My plugin"]`);
+  console.error(
+    `${message}\nUsage: bun run new <folder> [--document | --canvas] [--name "My plugin"]`,
+  );
   process.exit(1);
 }
 
@@ -24,6 +27,8 @@ const has = (name: string) => {
 const page = has('--page');
 // A page's starter is the document one, with a sidebar item on top.
 const document = has('--document') || page;
+const canvas = has('--canvas');
+if (canvas && document) fail('--canvas makes a component only: leave out --document and --page.');
 const at = args.indexOf('--name');
 if (at >= 0) {
   title = args[at + 1]?.trim();
@@ -55,13 +60,30 @@ const manifest = {
         documents: [{ type: folder, name: title }],
         ...(page ? { pages: [{ id: folder, name: title, document: folder }] } : {}),
       }
-    : {
-        apiVersion: 1,
-        description: 'A counter. Change this to what your plugin does.',
-        permissions: [],
-        network: [],
-        blocks: [{ type: folder, name: title, defaultHeight: 120 }],
-      }),
+    : canvas
+      ? {
+          apiVersion: 3,
+          description: 'A counter on the canvas. Change this to what your plugin does.',
+          permissions: [],
+          network: [],
+          canvas: [
+            {
+              type: folder,
+              name: title,
+              defaultWidth: 220,
+              defaultHeight: 140,
+              minWidth: 140,
+              minHeight: 100,
+            },
+          ],
+        }
+      : {
+          apiVersion: 1,
+          description: 'A counter. Change this to what your plugin does.',
+          permissions: [],
+          network: [],
+          blocks: [{ type: folder, name: title, defaultHeight: 120 }],
+        }),
 };
 
 const q = (path: string) => `'${path}'`;
@@ -438,11 +460,121 @@ describe(${q('list')}, () => {
 });
 `;
 
+const componentLogic = `/** Everything that needs no page, so \`bun test\` can check it. */
+export interface Data {
+  count: number;
+}
+
+/** The component's data may hold anything: an older version or another tool wrote it. */
+export function read(data: unknown): Data {
+  const count = (data as { count?: unknown } | null)?.count;
+  return { count: typeof count === 'number' && Number.isSafeInteger(count) ? count : 0 };
+}
+
+export const add = (data: Data, by: number): Data => ({ count: data.count + by });
+
+/**
+ * What shows wherever the component doesn't run: other devices, public share links and AI agents (the text only).
+ * Both are public on a shared canvas, so put nothing here that shouldn't be.
+ */
+export function fallback(data: Data): { text: string; svg: string } {
+  const text = \`Count: \${data.count}\`;
+  // A gray that reads on a light and on a dark canvas.
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 140">' +
+    '<rect x="1" y="1" width="218" height="138" rx="10" fill="none" stroke="#8b8b8b"/>' +
+    '<text x="110" y="80" text-anchor="middle" font-family="sans-serif" font-size="28" fill="#8b8b8b">' +
+    \`\${text}</text></svg>\`;
+  return { text, svg };
+}
+`;
+
+const componentIndex = `import { mountCanvas } from ${q('../../../sdk/canvas')};
+import type { Vellwyn } from ${q('../../../sdk/sdk')};
+import { el } from ${q('../../../sdk/ui')};
+import { add, type Data, fallback, read } from ${q('./logic')};
+
+declare const vellwyn: Vellwyn;
+
+// The app doesn't send your own writes back, so the component keeps what it shows.
+let data = read(vellwyn.data);
+let problem = '';
+
+/** Save on each change: what is saved only when the component closes may be lost. */
+async function save(next: Data): Promise<void> {
+  const before = data;
+  data = next;
+  problem = '';
+  redraw();
+  try {
+    await vellwyn.block.setData(next, { fallback: fallback(next) });
+  } catch (error) {
+    // A request can be refused: the canvas is read-only, or full.
+    data = before;
+    problem = error instanceof Error ? error.message : 'Could not save.';
+    redraw();
+  }
+}
+
+const button = (label: string, name: string, by: number) =>
+  el('button', { type: 'button', 'aria-label': name, click: () => void save(add(data, by)) }, label);
+
+// The frame is see-through, so the component draws its own card, in the theme's colors. Don't set color-scheme.
+const styles = el(
+  'style',
+  {},
+  '.card{box-sizing:border-box;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;' +
+    'background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px;overflow:hidden}' +
+    '.count{font-size:32px;font-weight:600;line-height:1}.row{display:flex;gap:6px}' +
+    '.note{color:var(--muted-foreground);font-size:12px;margin:0}',
+);
+
+const redraw = mountCanvas((root) => {
+  if (!styles.isConnected) document.head.append(styles);
+  const controls = vellwyn.readOnly
+    ? el('p', { class: 'note' }, 'This canvas can only be read.')
+    : el('div', { class: 'row' }, button('-', 'Take one away', -1), button('+', 'Add one', 1));
+  root.replaceChildren(
+    el(
+      'div',
+      { class: 'card' },
+      el('div', { class: 'count' }, String(data.count)),
+      controls,
+      ...(problem ? [el('p', { class: 'note', role: 'status' }, problem)] : []),
+    ),
+  );
+});
+
+// Undo, or a change from another device.
+vellwyn.onData(() => {
+  data = read(vellwyn.data);
+  redraw();
+});
+redraw();
+`;
+
+const componentTest = `import { describe, expect, test } from ${q('bun:test')};
+import { add, fallback, read } from ${q('./src/logic')};
+
+describe(${q('counter')}, () => {
+  test(${q('reads empty or broken data as zero')}, () => {
+    expect(read(null)).toEqual({ count: 0 });
+    expect(read({ count: 'many' })).toEqual({ count: 0 });
+  });
+
+  test(${q('counts, and describes itself where it does not run')}, () => {
+    const shown = fallback(add(read({ count: 2 }), 1));
+    expect(shown.text).toBe(${q('Count: 3')});
+    expect(shown.svg).toContain(shown.text);
+  });
+});
+`;
+
 const files = {
   'manifest.json': `${JSON.stringify(manifest, null, 2)}\n`,
-  'src/index.ts': document ? listIndex : index,
-  'src/logic.ts': document ? listLogic : logic,
-  'logic.test.ts': document ? listTest : test,
+  'src/index.ts': document ? listIndex : canvas ? componentIndex : index,
+  'src/logic.ts': document ? listLogic : canvas ? componentLogic : logic,
+  'logic.test.ts': document ? listTest : canvas ? componentTest : test,
 };
 for (const [file, text] of Object.entries(files)) {
   const path = join(root, place, file);

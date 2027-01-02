@@ -1,5 +1,18 @@
-/** The bridge between the app and a plugin frame, version 2. No dependencies. */
-export const API_VERSION = 2;
+/** The bridge between the app and a plugin frame, version 4. No dependencies. */
+export const API_VERSION = 4;
+
+/** The methods of `net.fetch`. All but GET write, and need `network:write` (apiVersion 4). */
+export const FETCH_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export type FetchMethod = (typeof FETCH_METHODS)[number];
+
+/** The request headers a plugin may set itself on `net.fetch`, in lower case. `content-type` needs apiVersion 4. */
+export const REQUEST_HEADERS = [
+  'accept',
+  'accept-language',
+  'content-type',
+  'if-none-match',
+  'if-modified-since',
+] as const;
 
 export const PERMISSIONS = [
   'database:pick',
@@ -8,6 +21,11 @@ export const PERMISSIONS = [
   'documents',
   'pages',
   'files',
+  // Version 4
+  'network:write',
+  'secrets',
+  'settings:personal',
+  'settings:workspace',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -19,7 +37,12 @@ export type ErrorCode =
   | 'TIMEOUT'
   | 'BAD_REQUEST'
   | 'UNSUPPORTED'
-  | 'NOT_SAVED';
+  | 'NOT_SAVED'
+  // Version 4: a key that wasn't given, a plugin not used yet, writes switched off, a write nobody confirmed
+  | 'SECRET_NEEDED'
+  | 'NEEDS_USE'
+  | 'WRITES_OFF'
+  | 'UNCONFIRMED';
 
 /** One of the plugin's own documents, as `documents.list` returns it. */
 export interface DocumentInfo {
@@ -54,6 +77,12 @@ export const METHODS = [
   'documents.list',
   'documents.create',
   'documents.open',
+  // Version 4
+  'settings.get',
+  'settings.set',
+  'settings.canSet',
+  'secrets.status',
+  'secrets.request',
 ] as const;
 export type Method = (typeof METHODS)[number];
 
@@ -65,8 +94,8 @@ export interface PluginTheme {
   font: string;
 }
 
-/** Where the frame is: a block in a page, a plugin's document, or its page in the sidebar. */
-export type PluginView = 'block' | 'document' | 'page';
+/** Where the frame is: a block in a page, a plugin's document, its page in the sidebar, or a component on a canvas. */
+export type PluginView = 'block' | 'document' | 'page' | 'canvas';
 
 /** A key combination of the app that wins over the plugin. The frame sends back only `name`. */
 export interface AppShortcut {
@@ -89,7 +118,7 @@ export interface InitMessage {
   apiVersion: number;
   pluginId: string;
   view: PluginView;
-  /** The block type, or the document type outside a block. */
+  /** The block or component type, or the document type outside one. */
   blockType: string;
   data: unknown;
   readOnly: boolean;
@@ -105,6 +134,9 @@ export interface InitMessage {
   code: string;
 }
 
+/** Settings of one person, or those everyone in the workspace shares. */
+export type SettingsScope = 'personal' | 'workspace';
+
 export type HostEvent =
   | { type: 'event'; event: 'data.changed'; payload: { data: unknown } }
   | { type: 'event'; event: 'theme.changed'; payload: { theme: PluginTheme } }
@@ -113,7 +145,12 @@ export type HostEvent =
   | { type: 'event'; event: 'database.changed'; payload: { databaseId: string } }
   | { type: 'event'; event: 'database.revoked'; payload: { databaseId: string } }
   | { type: 'event'; event: 'document.changed'; payload: RecordChanges }
-  | { type: 'event'; event: 'shortcuts.changed'; payload: { shortcuts: AppShortcut[] } };
+  | { type: 'event'; event: 'shortcuts.changed'; payload: { shortcuts: AppShortcut[] } }
+  | {
+      type: 'event';
+      event: 'settings.changed';
+      payload: { scope: SettingsScope; values: Record<string, unknown> };
+    };
 
 export type ResponseMessage =
   | { type: 'response'; id: number; ok: true; result: unknown }

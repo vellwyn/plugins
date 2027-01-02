@@ -6,7 +6,7 @@ import type { PluginManifest } from '../sandbox/manifest';
 import { bundle, tooLarge } from './bundle';
 import { pluginPath } from './folders';
 import { readManifest } from './manifest-problems';
-import type { PreviewState } from './preview-page';
+import type { PreviewAnswer, PreviewState, Size } from './preview-page';
 import { formatProblem } from './problems';
 
 export interface PreviewOptions {
@@ -16,6 +16,10 @@ export interface PreviewOptions {
   data: string | null;
   database: PreviewState['database'];
   block: string | null;
+  /** Canvas components only: the size of the box. */
+  size?: Size | null;
+  answers?: PreviewAnswer[];
+  denyWrites?: boolean;
   watch: boolean;
 }
 
@@ -65,6 +69,9 @@ export async function startPreview(options: PreviewOptions) {
   const { root, folder } = options;
   const first = await build(root, folder);
   if ('problems' in first) throw new Error(first.problems.join('\n'));
+  if (options.size && !first.manifest.canvas) {
+    throw new Error('--size is for a canvas component, and this plugin has none.');
+  }
 
   const loader = inlineScript(await script('../sandbox/frame/loader.ts'));
   const framePage = renderFramePage(loader, createHash('sha256').update(loader).digest('base64'));
@@ -81,6 +88,9 @@ export async function startPreview(options: PreviewOptions) {
     data: options.data,
     database: options.database,
     block: options.block,
+    size: options.size ?? null,
+    answers: options.answers ?? [],
+    denyWrites: options.denyWrites ?? false,
   };
 
   const send = (body: string, type: string, headers: Record<string, string> = {}) =>

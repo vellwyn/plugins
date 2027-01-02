@@ -7,7 +7,9 @@ import { pluginPath } from './folders';
 import type { Problem } from './problems';
 
 /** The plugins this repository ships. Only they may use an id that starts with `vellwyn.`. */
-export const OWN_PLUGINS = ['github', 'chart', 'countdown'];
+export const OWN_PLUGINS = ['github', 'chart', 'countdown', 'timer'];
+
+const CANVAS_RULE = 'a whole number of pixels from 40 to 2000';
 
 const HOST_RULE =
   'an exact public host name such as api.github.com: no wildcard, scheme, port, path or IP address, and nothing ending in .local, .internal or .localhost';
@@ -16,7 +18,8 @@ const RULES: Record<string, string> = {
   id: 'lowercase words joined by dots, at most 100 characters, such as example.hello',
   name: 'text of 1 to 60 characters',
   version: 'a version such as 1.0.0, at most 32 characters',
-  apiVersion: `a whole number from 1 to ${API_VERSION}; documents and pages need ${API_VERSION}`,
+  apiVersion:
+    '1, or 2 for documents and menu pages, 3 for "canvas", and 4 for settings, keys and writing',
   description: 'text of at most 200 characters',
   author: 'text of at most 100 characters',
   icon: 'an SVG as text that starts with <svg, at most 8 KB',
@@ -46,6 +49,81 @@ const RULES: Record<string, string> = {
   'blocks.*.keywords': 'a list of at most 20 words',
   'blocks.*.keywords.*': 'text of at most 40 characters',
   'blocks.*.defaultHeight': 'a number of pixels from 40 to 1200',
+  canvas: 'a list of 1 to 20 canvas components',
+  'canvas.*':
+    'an object with type, name, defaultWidth, defaultHeight and, optionally, keywords, minWidth, minHeight and lockRatio',
+  'canvas.*.type': 'lowercase letters, digits and hyphens, 1 to 40 characters',
+  'canvas.*.name': 'text of 1 to 60 characters',
+  'canvas.*.keywords': 'a list of at most 20 words',
+  'canvas.*.keywords.*': 'text of at most 40 characters',
+  'canvas.*.defaultWidth': CANVAS_RULE,
+  'canvas.*.defaultHeight': CANVAS_RULE,
+  'canvas.*.minWidth': 'a whole number of pixels, at least 40 and at most defaultWidth',
+  'canvas.*.minHeight': 'a whole number of pixels, at least 40 and at most defaultHeight',
+  'canvas.*.lockRatio': 'true or false',
+  secrets: 'a list of 1 to 5 secrets; needs the "secrets" permission',
+  'secrets.*': 'an object with id, name, host, header, format and, optionally, help',
+  'secrets.*.id': 'lowercase letters, digits and hyphens, starting with a letter, at most 32',
+  'secrets.*.name': 'text of 1 to 40 characters',
+  'secrets.*.host': 'one of the hosts in "network"',
+  'secrets.*.header':
+    'a header name such as Authorization, not one the plugin sets itself or a browser refuses',
+  'secrets.*.format': 'printable ASCII of at most 200 characters with {secret} exactly once',
+  'secrets.*.help': 'an https address of at most 500 characters, without a user name or password',
+};
+
+/** Rules that compare fields, by the message the app's schema gives: what to say and what to do. */
+const ACROSS: Record<string, [message: string, fix: string, field?: string]> = {
+  'needs blocks, documents, pages or canvas': [
+    'The plugin offers nothing.',
+    'Add "blocks", "documents", "pages" or "canvas".',
+  ],
+  'canvas needs apiVersion 3': [
+    '"canvas" needs "apiVersion" 3.',
+    'Set "apiVersion" to 3.',
+    'apiVersion',
+  ],
+  'documents and pages need apiVersion 2': [
+    '"documents" and "pages" need "apiVersion" 2.',
+    'Set "apiVersion" to 2, or higher: 3 with "canvas", 4 with settings, keys or writing.',
+    'apiVersion',
+  ],
+  'duplicate canvas type': [
+    'Two canvas components have the same "type".',
+    'Give every component its own type.',
+    'canvas',
+  ],
+  'the minimum size is over the default size': [
+    'The minimum size of a canvas component is over its default size.',
+    'Make minWidth and minHeight at most defaultWidth and defaultHeight.',
+    'canvas',
+  ],
+  'secrets, settings and writing need apiVersion 4': [
+    'Secrets, settings and "network:write" need "apiVersion" 4.',
+    'Set "apiVersion" to 4.',
+    'apiVersion',
+  ],
+  'secrets need the permission': [
+    '"secrets" needs the "secrets" permission.',
+    'Add "secrets" to "permissions".',
+    'permissions',
+  ],
+  'the secrets permission needs secrets': [
+    'The "secrets" permission is there without "secrets".',
+    'Add "secrets", or remove the permission.',
+    'permissions',
+  ],
+  'duplicate secret id': ['Two secrets have the same "id".', 'Give each its own id.', 'secrets'],
+  'a secret names a host that is not in network': [
+    'A secret names a host that is not in "network".',
+    'Add the host to "network".',
+    'secrets',
+  ],
+  'network:write needs a network host': [
+    '"network:write" needs at least one host in "network".',
+    'Add the host, or remove "network:write".',
+    'network',
+  ],
 };
 
 const TOP_FIELDS = Object.keys(RULES).filter((k) => !k.includes('.'));
@@ -53,6 +131,17 @@ const ITEM_FIELDS: Record<string, string[]> = {
   blocks: ['type', 'name', 'keywords', 'defaultHeight'],
   documents: ['type', 'name', 'keywords', 'extension'],
   pages: ['id', 'name', 'icon', 'document'],
+  secrets: ['id', 'name', 'host', 'header', 'format', 'help'],
+  canvas: [
+    'type',
+    'name',
+    'keywords',
+    'defaultWidth',
+    'defaultHeight',
+    'minWidth',
+    'minHeight',
+    'lockRatio',
+  ],
 };
 
 function distance(a: string, b: string): number {
@@ -166,6 +255,13 @@ export async function readManifest(
           lineOf(text, [...path, name]),
         );
       }
+      continue;
+    }
+    const across = issue.code === 'custom' ? ACROSS[issue.message] : undefined;
+    if (across) {
+      const [message, fix, name] = across;
+      const at = path.length ? path : name ? [name] : [];
+      add('manifest-invalid', message, fix, at.join('.') || undefined, lineOf(text, at));
       continue;
     }
     // The network permission rule has no path; it is checked below, also when other fields fail.

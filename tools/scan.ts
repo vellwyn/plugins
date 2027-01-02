@@ -206,7 +206,134 @@ const USES: { permission: Permission; object: string; members: string }[] = [
   { permission: 'database:pick', object: 'database', members: 'query|watch|unwatch' },
   { permission: 'documents', object: 'document', members: 'records|update|onChange|setPreview' },
   { permission: 'files', object: 'files', members: 'put|get' },
+  { permission: 'secrets', object: 'secrets', members: 'status|request' },
 ];
+
+const WRITE_METHOD = String.raw`["'\`](?:POST|PUT|PATCH|DELETE)["'\`]`;
+
+/** A field that takes a password, in markup, in `el(...)` options or set from code. */
+const PASSWORD_FIELD = /\btype\s*[=:]\s*\\?["'`]password\\?["'`]/gi;
+
+/**
+ * Text in the shapes services give their keys. Only shapes with a fixed start and a long tail: a false alarm here
+ * teaches makers to ignore the real one.
+ */
+const KEY_TEXT = new RegExp(
+  `(?<![A-Za-z0-9_-])(?:${[
+    'gh[pousr]_[A-Za-z0-9]{36,}',
+    'github_pat_[A-Za-z0-9_]{60,}',
+    'glpat-[A-Za-z0-9_-]{20,}',
+    'sk-(?:proj-|ant-[a-z0-9]+-)?(?=[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{32,}',
+    '[sr]k_live_[A-Za-z0-9]{20,}',
+    'xox[abprs]-[0-9]{8,}-[A-Za-z0-9-]{10,}',
+    'AKIA[0-9A-Z]{16}(?![0-9A-Z])',
+    'AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])',
+    'eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}',
+  ].join('|')})|-----BEGIN [A-Z ]*PRIVATE KEY-----`,
+  'g',
+);
+
+/** The settings scopes, writes and keys a file uses, which the `USES` patterns can't tell apart. */
+function accessUses(
+  views: { code: string; bare: string },
+  manifest: PluginManifest | undefined,
+  used: Set<Permission>,
+): { permission: Permission; at: number; what: string }[] {
+  const missing: { permission: Permission; at: number; what: string }[] = [];
+  const use = (permission: Permission, at: number, what: string) => {
+    used.add(permission);
+    if (manifest && !manifest.permissions.includes(permission)) {
+      missing.push({ permission, at, what });
+    }
+  };
+  for (const match of views.code.matchAll(/\.\s*settings\s*\??\.\s*(get|set|canSet|onChange)\b/g)) {
+    const after = views.bare.slice(match.index + match[0].length);
+    const scope = /^\s*\(\s*["'`](personal|workspace)["'`]/.exec(after)?.[1];
+    if (scope) use(`settings:${scope}` as Permission, match.index, `settings.${match[1]}`);
+    else {
+      // The scope is in a variable: either may be meant, so neither is reported.
+      used.add('settings:personal');
+      used.add('settings:workspace');
+    }
+  }
+  if (/\bsecret\s*:/.test(views.code)) used.add('secrets');
+  if (new RegExp(WRITE_METHOD).test(views.bare)) used.add('network:write');
+  const sent = new RegExp(`\\bmethod\\s*:\\s*${WRITE_METHOD}`).exec(views.bare);
+  if (sent && /\bnet\s*\??\.\s*fetch\b/.test(views.code)) {
+    use('network:write', sent.index, 'net.fetch with a method that writes');
+  }
+  return missing;
+}
+
+/**
+ * What makes a canvas component work badly without being refused. Read from the whole plugin: which file draws the
+ * component isn't known.
+ */
+function componentWarnings(
+  files: { file: string; source: string }[],
+  manifest: PluginManifest,
+): Problem[] {
+  const problems: Problem[] = [];
+  const only = !manifest.blocks && !manifest.documents && !manifest.pages;
+  let fallback = false;
+  for (const { file, source } of files) {
+    const views = strip(source);
+    const warn = (code: string, at: number, message: string, fix: string) =>
+      problems.push({
+        level: 'warning',
+        code,
+        file,
+        line: source.slice(0, at).split('\n').length,
+        message,
+        fix,
+      });
+    // `setFallback(...)`, or the `fallback` option of `setData`.
+    fallback ||= /\bsetFallback\b|\bfallback\s*:|[{,]\s*fallback\s*[,}]/.test(views.code);
+    for (const match of views.code.matchAll(/\.\s*focus\s*\(/g)) {
+      warn(
+        'component-focus',
+        match.index,
+        'A component that takes the keyboard while nobody uses it is stopped.',
+        'Remove focus(), or call it only in answer to a click or a key inside the component.',
+      );
+    }
+    for (const match of views.bare.matchAll(/\bautofocus\b/gi)) {
+      warn(
+        'component-focus',
+        match.index,
+        'A component that takes the keyboard while nobody uses it is stopped.',
+        'Remove autofocus.',
+      );
+    }
+    // A canvas-only plugin has no other view that could call `mount`, which sets it too.
+    const schemes = [...views.bare.matchAll(/(?<!prefers-)\bcolor-?scheme\b/gi)];
+    if (only) {
+      const mounted =
+        /\bimport\s*\{[^{}]*\bmount\b[^{}]*\}\s*from\s*['"][^'"]*(?:sdk\/ui|shared)['"]/;
+      const match = mounted.exec(views.bare);
+      if (match) schemes.push(match);
+    }
+    for (const match of schemes) {
+      warn(
+        'component-color-scheme',
+        match.index,
+        'Setting color-scheme gives the component a solid background on the canvas.',
+        'Remove it, and color the component with the theme. Use mountCanvas from sdk/canvas, not mount from sdk/ui.',
+      );
+    }
+  }
+  if (!fallback) {
+    problems.push({
+      level: 'warning',
+      code: 'component-no-fallback',
+      file: 'manifest.json',
+      field: 'canvas',
+      message: 'The plugin has a canvas component and never sets a fallback.',
+      fix: 'Call vellwyn.block.setFallback({ text, svg }): it is what shows wherever the component does not run.',
+    });
+  }
+  return problems;
+}
 
 export function scan(
   files: { file: string; source: string }[],
@@ -252,6 +379,37 @@ export function scan(
       }
     }
 
+    for (const { permission, at, what } of accessUses(views, manifest, used)) {
+      if (reported.has(permission)) continue;
+      reported.add(permission);
+      error(
+        'permission-missing',
+        at,
+        `The code uses ${what} but the manifest lacks the "${permission}" permission.`,
+        `Add "${permission}" to "permissions" in manifest.json.`,
+      );
+    }
+
+    const warn = (code: string, at: number, message: string, fix: string) =>
+      problems.push({ level: 'warning', code, file, line: lineAt(at), message, fix });
+    for (const match of views.bare.matchAll(PASSWORD_FIELD)) {
+      warn(
+        'password-field',
+        match.index,
+        'A password field asks the person for a key inside your plugin.',
+        'Declare the key in "secrets" and call vellwyn.secrets.request: Vellwyn asks, and your plugin never sees it.',
+      );
+    }
+    // The whole source, comments too: it is published.
+    for (const match of source.matchAll(KEY_TEXT)) {
+      warn(
+        'key-in-code',
+        match.index,
+        'This looks like a key. Anyone can read a plugin and its source.',
+        'Remove it and revoke it at the service. People give Vellwyn their own key with vellwyn.secrets.request.',
+      );
+    }
+
     for (const match of views.code.matchAll(/\bnet\s*\??\.\s*fetch\s*\(\s*/g)) {
       const rest = views.bare.slice(match.index + match[0].length);
       // Only a host written out in full: it ends at a path, or the whole address is one literal.
@@ -277,6 +435,8 @@ export function scan(
       }
     }
   }
+
+  if (manifest?.canvas) problems.push(...componentWarnings(files, manifest));
 
   // Without a preview a document is an empty card in lists, and search finds nothing in it.
   if (manifest?.documents && !files.some((f) => /\bsetPreview\b/.test(strip(f.source).code))) {

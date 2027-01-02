@@ -309,6 +309,24 @@ async function drive(
   if (!ready) errors.push('The frame never became ready.');
   await settle();
 
+  type Size = { width: number; height: number };
+  const canvas: { base: Size; small: Size; large: Size } | null = (await report())?.canvas ?? null;
+  if (canvas) {
+    const { width, height } = canvas.large;
+    await browser.send(
+      'Emulation.setDeviceMetricsOverride',
+      {
+        width: Math.max(900, width + 100),
+        height: Math.max(1600, height + 600),
+        deviceScaleFactor: 1,
+        mobile: false,
+      },
+      page,
+    );
+    // Steps are for a person using it.
+    if (options.steps.length) await evaluate('window.preview.set({use:true})');
+  }
+
   /** Where to run code in the frame: its own session, or a separate world of the page's process. */
   const inside = async () => {
     const own = frames.at(-1);
@@ -436,6 +454,7 @@ async function drive(
     await settle();
   }
 
+  if (canvas) await evaluate('window.preview.set({use:false})');
   await rm(options.out, { recursive: true, force: true });
   await mkdir(options.out, { recursive: true });
   const pictures: string[] = [];
@@ -450,21 +469,38 @@ async function drive(
     );
     return Buffer.from(data as string, 'base64');
   };
-  const views = [
-    ['light', { mode: 'light', readOnly: false, narrow: false }],
-    ['dark', { mode: 'dark', readOnly: false, narrow: false }],
-    ['narrow', { mode: 'light', readOnly: false, narrow: true }],
-    ['read-only', { mode: 'light', readOnly: true, narrow: false }],
-  ] as const;
-  for (const [name, view] of views) {
+  type View = { mode: 'light' | 'dark'; readOnly: boolean; narrow?: boolean; size?: Size };
+  const view = (mode: View['mode'], readOnly: boolean, rest: Partial<View>): View => ({
+    mode,
+    readOnly,
+    ...rest,
+  });
+  const views: [string, View][] = canvas
+    ? [
+        ['light', view('light', false, { size: canvas.base })],
+        ['dark', view('dark', false, { size: canvas.base })],
+        ['small', view('light', false, { size: canvas.small })],
+        ['large', view('light', false, { size: canvas.large })],
+        ['read-only', view('light', true, { size: canvas.base })],
+      ]
+    : [
+        ['light', view('light', false, { narrow: false })],
+        ['dark', view('dark', false, { narrow: false })],
+        ['narrow', view('light', false, { narrow: true })],
+        ['read-only', view('light', true, { narrow: false })],
+      ];
+  for (const [name, wanted] of views) {
     // The width first: a plugin that is told of another change in the same moment measures the old width.
-    const { readOnly, ...rest } = view;
+    const { readOnly, ...rest } = wanted;
     for (const change of [rest, { readOnly }]) {
       await evaluate(`window.preview.set(${JSON.stringify(change)})`);
       await Bun.sleep(150);
       await settle();
     }
+    // The dots behind a see-through component would make an empty one look drawn.
+    if (canvas) await evaluate('window.preview.set({plain:true})');
     if (isBlank(await capture('#block iframe'))) errors.push(`The ${name} picture is empty.`);
+    if (canvas) await evaluate('window.preview.set({plain:false})');
     const file = join(options.out, `${name}.png`);
     await writeFile(file, await capture('#stage'));
     pictures.push(file);

@@ -6,7 +6,7 @@ import {
   utf8Length,
 } from './plugin-block';
 import { z } from 'zod';
-import { API_VERSION, PERMISSIONS } from '../sdk/protocol';
+import { API_VERSION, PERMISSIONS, REQUEST_HEADERS } from '../sdk/protocol';
 
 export const MAX_ICON_BYTES = 8 * 1024;
 
@@ -36,6 +36,31 @@ const blockShape = {
   keywords: z.array(z.string().max(40)).max(20).default([]),
   defaultHeight: z.number().min(PLUGIN_LIMITS.minHeight).max(PLUGIN_LIMITS.maxHeight),
 };
+
+export const CANVAS_SIZE = { min: 40, max: 2000 };
+
+const canvasMin = z.number().int().min(CANVAS_SIZE.min).default(CANVAS_SIZE.min);
+const canvasSize = z.number().int().min(CANVAS_SIZE.min).max(CANVAS_SIZE.max);
+
+const canvasShape = {
+  type: blockShape.type,
+  name: blockShape.name,
+  keywords: blockShape.keywords,
+  defaultWidth: canvasSize,
+  defaultHeight: canvasSize,
+  minWidth: canvasMin,
+  minHeight: canvasMin,
+  /** Resizing keeps the shape. */
+  lockRatio: z.boolean().default(false),
+};
+
+const minFits = (c: {
+  minWidth: number;
+  minHeight: number;
+  defaultWidth: number;
+  defaultHeight: number;
+}) => c.minWidth <= c.defaultWidth && c.minHeight <= c.defaultHeight;
+const MIN_OVER_DEFAULT = { message: 'the minimum size is over the default size' };
 
 export const MAX_HOSTS = 20;
 
@@ -81,6 +106,74 @@ const pageShape = {
   document: z.string().max(PLUGIN_LIMITS.blockTypeLength).optional(),
 };
 
+export const MAX_SECRETS = 5;
+
+/**
+ * Headers a key can't be sent in: the ones a plugin sets itself (it could read or replace the key), the ones that
+ * change what a request does, and the forbidden request headers of the Fetch standard, which a browser drops without
+ * a word. `Proxy-` and `Sec-` are refused as prefixes.
+ */
+const REFUSED_SECRET_HEADERS = new Set<string>([
+  ...REQUEST_HEADERS,
+  'user-agent',
+  'x-http-method',
+  'x-http-method-override',
+  'x-method-override',
+  'accept-charset',
+  'accept-encoding',
+  'access-control-request-headers',
+  'access-control-request-method',
+  'access-control-request-private-network',
+  'connection',
+  'content-length',
+  'cookie',
+  'cookie2',
+  'date',
+  'dnt',
+  'expect',
+  'host',
+  'keep-alive',
+  'origin',
+  'referer',
+  'set-cookie',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'via',
+]);
+
+const isSecretHeader = (header: string): boolean => {
+  const lower = header.toLowerCase();
+  return !REFUSED_SECRET_HEADERS.has(lower) && !/^(proxy|sec)-/.test(lower);
+};
+
+function isHelpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+/** A key the person gives the app and the plugin never reads: which header of which host it goes into. */
+const secretShape = {
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+  name: z.string().min(1).max(40),
+  host: hostSchema,
+  header: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{1,64}$/)
+    .refine(isSecretHeader, 'header not allowed for a secret'),
+  format: z
+    .string()
+    .max(200)
+    .regex(/^[\x20-\x7e]+$/)
+    .refine((s) => s.split('{secret}').length === 2, 'format needs {secret} exactly once'),
+  help: z.string().max(500).refine(isHelpUrl, 'help must be an https address').optional(),
+};
+
 const manifestShape = {
   id: z.string().max(PLUGIN_LIMITS.pluginIdLength).regex(PLUGIN_ID),
   name: z.string().min(1).max(60),
@@ -99,7 +192,9 @@ const hostsNeedPermission = (m: { network: string[]; permissions: string[] }) =>
   m.network.length === 0 || m.permissions.includes('network');
 const NEEDS_NETWORK = { message: 'network hosts need the network permission' };
 
-/** The rules of version 2: what a manifest offers, and the permission each part needs. */
+const VERSION_4 = ['network:write', 'secrets', 'settings:personal', 'settings:workspace'];
+
+/** The rules of versions 2 to 4: what a manifest offers, and the permission each part needs. */
 function checkParts(
   m: {
     apiVersion: number;
@@ -108,11 +203,19 @@ function checkParts(
     blocks?: unknown[] | undefined;
     documents?: { type: string }[] | undefined;
     pages?: { id: string; document?: string | undefined }[] | undefined;
+    canvas?: { type: string }[] | undefined;
+    network: string[];
+    secrets?: { id: string; host: string }[] | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
   const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
-  if (!m.blocks && !m.documents && !m.pages) refuse('needs blocks, documents or pages');
+  if (!m.blocks && !m.documents && !m.pages && !m.canvas) {
+    refuse('needs blocks, documents, pages or canvas');
+  }
+  if (m.canvas && m.apiVersion < 3) refuse('canvas needs apiVersion 3');
+  const components = m.canvas?.map((c) => c.type) ?? [];
+  if (new Set(components).size !== components.length) refuse('duplicate canvas type');
   if ((m.documents || m.pages) && m.apiVersion < 2) refuse('documents and pages need apiVersion 2');
   if (m.fullHeight && !m.documents && !m.pages) refuse('fullHeight needs documents or pages');
   const types = m.documents?.map((d) => d.type) ?? [];
@@ -124,6 +227,20 @@ function checkParts(
   }
   if (m.documents && !m.permissions.includes('documents')) refuse('documents need the permission');
   if (m.pages && !m.permissions.includes('pages')) refuse('pages need the permission');
+  if (m.apiVersion < 4 && (m.secrets || m.permissions.some((p) => VERSION_4.includes(p)))) {
+    refuse('secrets, settings and writing need apiVersion 4');
+  }
+  if (m.secrets && !m.permissions.includes('secrets')) refuse('secrets need the permission');
+  if (!m.secrets && m.permissions.includes('secrets'))
+    refuse('the secrets permission needs secrets');
+  const secretIds = m.secrets?.map((s) => s.id) ?? [];
+  if (new Set(secretIds).size !== secretIds.length) refuse('duplicate secret id');
+  if (m.secrets?.some((s) => !m.network.includes(s.host))) {
+    refuse('a secret names a host that is not in network');
+  }
+  if (m.permissions.includes('network:write') && m.network.length === 0) {
+    refuse('network:write needs a network host');
+  }
 }
 
 export const manifestSchema = z
@@ -132,6 +249,12 @@ export const manifestSchema = z
     blocks: z.array(z.strictObject(blockShape)).min(1).max(20).optional(),
     documents: z.array(z.strictObject(documentShape)).min(1).max(5).optional(),
     pages: z.array(z.strictObject(pageShape)).min(1).max(3).optional(),
+    canvas: z
+      .array(z.strictObject(canvasShape).refine(minFits, MIN_OVER_DEFAULT))
+      .min(1)
+      .max(20)
+      .optional(),
+    secrets: z.array(z.strictObject(secretShape)).min(1).max(MAX_SECRETS).optional(),
   })
   .refine(hostsNeedPermission, NEEDS_NETWORK)
   .superRefine(checkParts);
@@ -143,6 +266,12 @@ export const directoryManifestSchema = z
     blocks: z.array(z.object(blockShape)).min(1).max(20).optional(),
     documents: z.array(z.object(documentShape)).min(1).max(5).optional(),
     pages: z.array(z.object(pageShape)).min(1).max(3).optional(),
+    canvas: z
+      .array(z.object(canvasShape).refine(minFits, MIN_OVER_DEFAULT))
+      .min(1)
+      .max(20)
+      .optional(),
+    secrets: z.array(z.object(secretShape)).min(1).max(MAX_SECRETS).optional(),
   })
   .refine(hostsNeedPermission, NEEDS_NETWORK)
   .superRefine(checkParts);

@@ -5,8 +5,8 @@ Instructions for AI agents. A person asked you for a plugin; this repository is 
 ## What a plugin is
 
 A plugin adds to [Vellwyn](https://vellwyn.com), a note app: **blocks** inside pages, **documents**, which are
-whole pages the plugin draws, and **menu pages** in the sidebar. It is two files, `manifest.json` and `bundle.js` (at most 1 MB, or 6 MB with
-`apiVersion` 2). The app runs the script in a sandboxed frame, and the script reaches the app only through the global
+whole pages the plugin draws, **menu pages** in the sidebar, and **components** on a canvas. It is two files,
+`manifest.json` and `bundle.js` (at most 1 MB, or 6 MB with `apiVersion` 2 or 3). The app runs the script in a sandboxed frame, and the script reaches the app only through the global
 `vellwyn` object.
 
 A plugin you make here runs only on the person's own device, loaded in Vellwyn's developer mode. To offer it to
@@ -16,21 +16,22 @@ app.vellwyn.com or in a synced Vellwyn Cloud workspace. A local-only workspace i
 you are connected to Vellwyn Cloud; that needs the newest desktop app.
 
 Read [docs/reference.md](docs/reference.md) for the manifest, permissions, limits and the `vellwyn` object, and for
-documents and menu pages also [docs/pages.md](docs/pages.md).
+documents and menu pages also [docs/pages.md](docs/pages.md), and for canvas components
+[docs/canvas.md](docs/canvas.md).
 
 ## Steps
 
 1. **Install** (needs [Bun](https://bun.sh) 1.4.4): `bun install`
 2. **New:** `bun run new <folder> --name "My plugin"` writes a block (a counter) with a test to `plugins/<folder>/`;
-   add `--document` for a full page (a shared list, one record per item), or `--page` for the same as a sidebar item.
-   Replace it. Every plugin has its own folder in `plugins/`; change nothing outside yours.
+   add `--document` for a full page (a shared list, one record per item), `--page` for the same as a sidebar item, or
+   `--canvas` for a component on a canvas. Replace it. Every plugin has its own folder in `plugins/`; change nothing outside yours.
 3. **Write.** Keep logic that needs no page in its own file (`src/logic.ts`) and test it. `src/index.ts` draws the
    plugin with the helpers in `sdk/ui.ts` (`el`, `mount`). Look at `countdown/`, `github/` and `chart/` in
    `plugins/` for examples.
 
 4. **Look at it:** `bun run preview <folder> --shot` runs the plugin in the app's sandbox, with the app's limits, in an
    installed Chrome, Chromium or Edge (no window). It saves `light.png`, `dark.png`, `narrow.png` and `read-only.png`
-   in `dist/<folder>/preview/`. **Open the pictures and look at them**: it exiting well doesn't mean the block looks
+   in `dist/<folder>/preview/` (a canvas component: `light`, `dark`, `small`, `large` and `read-only`). **Open the pictures and look at them**: it exiting well doesn't mean the block looks
    right. Fix what you see and take them again.
    - A new block is empty. Take a filled state too, and look at it:
      `--data '{"count": 3}'` (or `--data @file.json`) starts with saved data; `--click "Save"` and
@@ -50,8 +51,9 @@ documents and menu pages also [docs/pages.md](docs/pages.md).
 
 ## Rules of the sandbox that surprise people
 
-- No `fetch`, WebSockets or other network access. Only `vellwyn.net.fetch`: `GET` over `https` to hosts listed in
-  the manifest, without redirects or cookies. The host must allow cross-origin requests.
+- No `fetch`, WebSockets or other network access. Only `vellwyn.net.fetch`: `https` to hosts listed in the manifest,
+  without redirects or cookies. `GET`, and with `apiVersion` 4 and `network:write` also `POST`, `PUT`, `PATCH` and
+  `DELETE`. The host must allow cross-origin requests.
 - Nothing loads from a URL: no remote scripts, styles, fonts or images. Images and fonts must be `data:` or `blob:`.
 - No `localStorage`, `sessionStorage`, `indexedDB` or cookies. Use `vellwyn.storage` (this device only) or
   `vellwyn.block.setData` (saved in the page).
@@ -74,6 +76,28 @@ documents and menu pages also [docs/pages.md](docs/pages.md).
   `"fullHeight": true` in the manifest and lifts its bottom controls by `vellwyn.bottomInset` (`onBottomInset`).
 - Images go through `files.put`; downloads through `ui.saveFile`, after a click.
 
+## Rules for canvas components
+
+- Use `mountCanvas` from `sdk/canvas.ts`, not `mount`, and don't set `color-scheme`: the board must show through.
+- Don't call `focus()` or use `autofocus`. Fill the box; `ui.resize` does nothing.
+- Set a fallback with every save. The name, saved text and picture are public on share links and readable by AI
+  agents; `data` is not.
+- Components run in the browser and the Mac app; elsewhere the saved picture shows.
+
+## Settings, keys and writing
+
+With `"apiVersion": 4` a plugin can keep settings (`vellwyn.settings`), use a key the person gave the app
+(`vellwyn.secrets`) and change things at a service (`network:write`). Read "Settings", "Keys" and "Writing" in
+[docs/reference.md](docs/reference.md) first. The rules:
+
+- Never ask for a key in a field of your own. Declare it in `secrets` and call `vellwyn.secrets.request`.
+- No keys or page content in settings.
+- Don't cache or save what came with a key, not in `storage`, block data or the fallback.
+- Send a write only from a person's action. After `UNCONFIRMED`, say the change may have gone through; never resend by
+  yourself.
+- Keys don't work everywhere (`'unavailable'`): keep the plugin useful without one.
+- Try it with the preview's pretend key and `--answers`. Never ask the person for a real key to test with.
+
 ## Design
 
 - Use the theme's colors through the CSS variables `mount` sets (`var(--foreground)`, `var(--card)`,
@@ -95,6 +119,7 @@ documents and menu pages also [docs/pages.md](docs/pages.md).
 | ---------------------------------------------- | ---------------------------------------------------------------------------- |
 | `fetch(url)`                                   | `vellwyn.net.fetch(url)`, the `network` permission and the host in `network` |
 | `"network": ["*.example.com"]` or a full URL   | Exact host names only, one per entry                                         |
+| A password field for a token                   | `secrets` in the manifest and `vellwyn.secrets.request`                      |
 | An id starting with `vellwyn.`                 | Those are reserved. Use `example.<name>` or your own                         |
 | An extra field in the manifest                 | Unknown fields are refused                                                   |
 | `<form>` with a submit button                  | A `type="button"` button and an Enter key handler                            |
